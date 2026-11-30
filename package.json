@@ -1,7 +1,7 @@
 {
   "name": "showtrove",
   "productName": "Showtrove",
-  "version": "1.0.9",
+  "version": "1.1.0",
   "description": "Your own treasure chest of movies and shows, offline-first",
   "main": "src/main/main.js",
   "author": "EPIC",

@@ -9,7 +9,7 @@ const S = {
   hiddenUnlocked: false,
   metaBusy: false, detailId: null, firstPaint: true
 };
-const VIEWS = ['home', 'movies', 'tv'];
+const VIEWS = ['home', 'movies', 'tv', 'discover'];
 const byId = id => (S.allItems || S.items).find(i => i.id === id);
 const isHidden = i => i.hidden === true || (i.hidden !== false && S.settings?.autoHideAdult !== false && (i.autoAdult || i.meta?.adult));
 const hasArt = i => !!(i.meta?.poster || i.meta?.backdrop);
@@ -130,7 +130,7 @@ function wideCardHtml(c, i) {
   const label = ep ? `S${ep.season} E${ep.episode}${epMeta?.title ? ' · ' + epMeta.title : ''}` : '';
   const sub = c.upNext ? `Up next · ${label}` : [label, `${fmtRuntime(Math.max(1, Math.round(c.left / 60)))} left`].filter(Boolean).join(' · ');
   return `<button class="wide-card" data-play="${esc(it.id)}" data-s="${ep?.season ?? ''}" data-e="${ep?.episode ?? ''}" style="--i:${i}">
-    <div class="shot">${shot ? `<img src="${img(shot)}" alt="" loading="lazy">` : `<div class="thumb-fallback" style="--h:${hueOf(it.title)};position:absolute;inset:0"></div>`}
+    <div class="shot">${shot ? `<img src="${img(shot)}" alt="" loading="lazy" decoding="async">` : `<div class="thumb-fallback" style="--h:${hueOf(it.title)};position:absolute;inset:0"></div>`}
       <div class="over"><span class="pbtn">${icon('play')}</span><div><b>${esc(m.title || it.title)}</b><small>${esc(sub)}</small></div></div>
       ${c.frac ? `<span class="progress"><i style="transform:scaleX(${c.frac})"></i></span>` : ''}
       <span class="dismiss" data-dismiss="${esc(it.id)}" role="button" tabindex="0" aria-label="Remove ${esc(m.title || it.title)} from Continue watching" title="Remove from Continue watching">${icon('x')}</span>
@@ -157,6 +157,7 @@ function render(dir = 0) {
   if (!S.folders.length) { main.innerHTML = onboardingHtml(); bindCommon(main); return; }
   if (S.view === 'home') main.innerHTML = homeHtml();
   else if (S.view === 'search') main.innerHTML = searchHtml();
+  else if (S.view === 'discover') { main.innerHTML = discoverHtml(); loadDiscover(); }
   else main.innerHTML = libraryHtml(S.view);
   if (dir && !reduceMotion.matches) {
     main.animate([{ opacity: 0, transform: `translateX(${dir * 40}px)` }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.22,1,.36,1)' });
@@ -165,6 +166,78 @@ function render(dir = 0) {
   if (S.view === 'home') { startHero(); bindSpotlight(); }
   onScroll();
   S.firstPaint = false;
+}
+
+/* ================= Discover: news for your shows, in cinemas, coming soon, trending ================= */
+let discoverBusy = false;
+async function loadDiscover(force = false) {
+  if (discoverBusy) return;
+  if (S.discover && !force && Date.now() - S.discover.at < 12 * 3600e3) return;
+  discoverBusy = true;
+  try { const d = await api.discover(force); if (d && !d.error) S.discover = d; else if (d?.error && !S.discover) S.discoverError = d.error; }
+  finally { discoverBusy = false; }
+  if (S.view === 'discover') { const y = window.scrollY; $('#main').innerHTML = discoverHtml(); bindCommon($('#main')); window.scrollTo(0, y); }
+}
+function dCard(x, i, sub) {
+  return `<button class="card dcard" data-disc="${x.kind}:${x.tmdbId}" style="--i:${i}">
+    <div class="poster">${x.poster ? `<img src="${img(x.poster)}" alt="" loading="lazy" decoding="async">` : ''}
+      ${x.rating ? `<span class="badge-rating">${icon('star')}${x.rating}</span>` : ''}
+      ${x.owned ? '<span class="own-tag">In your library</span>' : ''}</div>
+    <div class="cap"><b>${esc(x.title)}</b><small>${esc(sub || '')}</small></div></button>`;
+}
+function discoverHtml() {
+  const d = S.discover;
+  const news = S.items.map(it => ({ it, n: showNews(it) })).filter(x => x.n).sort((a, b) => ({ season: 0, eps: 1, soon: 2 })[a.n.kind] - ({ season: 0, eps: 1, soon: 2 })[b.n.kind] || String(a.n.date).localeCompare(String(b.n.date)));
+  const newsHtml = news.length ? rowHtml('New for your shows', news.map(({ it, n }, i) => `<button class="card news-card ${n.kind}" data-id="${esc(it.id)}" style="--i:${i}">
+      <div class="poster">${it.meta?.poster ? `<img src="${img(it.meta.poster)}" alt="" loading="lazy" decoding="async">` : posterInner(it, {})}<span class="news-tag">${esc(n.text)}</span></div>
+      <div class="cap"><b>${esc(it.meta?.title || it.title)}</b><small>${n.kind === 'soon' ? 'Coming up' : 'Not on your PC yet'}</small></div></button>`).join('')) : '';
+  let body;
+  if (!hasKey('tmdbKey')) body = `<div class="inline-empty"><h2>Discover needs a TMDB key</h2></div>`;
+  else if (!d) body = S.discoverError ? `<div class="inline-empty"><h2>Can't reach TMDB right now</h2><p>Check your internet connection. Discover will load when you're back online.</p></div>` : `<div class="inline-empty"><div class="spinner"></div><p>Loading what's on…</p></div>`;
+  else {
+    const fmt = x => x.date ? fmtDate(x.date) : '';
+    const until = x => { if (!x.date) return ''; const days = Math.round((new Date(x.date + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 864e5); return days <= 0 ? 'Out now' : days === 1 ? 'Tomorrow' : days < 14 ? `In ${days} days` : fmt(x); };
+    body = [
+      d.nowPlaying?.length ? rowHtml('In cinemas now', d.nowPlaying.map((x, i) => dCard(x, i, fmt(x))).join('')) : '',
+      d.upcoming?.length ? rowHtml('Coming soon', d.upcoming.map((x, i) => dCard(x, i, until(x))).join('')) : '',
+      d.trending?.length ? rowHtml('Trending this week', d.trending.map((x, i) => dCard(x, i, x.kind === 'tv' ? 'TV show' : (x.date || '').slice(0, 4))).join('')) : ''
+    ].join('');
+    if (d.offline) body = `<div class="banner"><p>Offline: showing what was on ${esc(new Date(d.at).toLocaleDateString())}.</p></div>` + body;
+  }
+  return `<div class="page discover">
+    <div class="page-head"><h1>Discover</h1><span class="count">${d ? `Region ${esc(d.region)}` : ''}</span>
+      ${d ? `<button class="btn quiet sm" data-act="disc-refresh">${icon('refresh')}Refresh</button>` : ''}</div>
+    ${newsHtml}${body}</div>`;
+}
+async function openDiscoverItem(key) {
+  const [kind, idS] = key.split(':'); const id = +idS;
+  const d = S.discover; if (!d) return;
+  const x = [...(d.nowPlaying || []), ...(d.upcoming || []), ...(d.trending || [])].find(v => v.kind === kind && v.tmdbId === id);
+  if (!x) return;
+  if (x.owned && byId(x.owned)) return openDetail(x.owned);
+  const m = openModal(`<div class="disc-modal">
+      <div class="disc-bg" id="dBg">${x.poster ? `<img src="${img(x.poster)}" alt="">` : ''}</div>
+      <button class="icon-btn disc-x" data-close aria-label="Close">${icon('x')}</button>
+      <div class="disc-body">
+        <h2>${esc(x.title)}</h2>
+        <div class="meta-line"><span>${esc(x.date ? fmtDate(x.date) : '')}</span><span class="dot">${x.kind === 'tv' ? 'TV show' : 'Movie'}</span>${x.rating ? `<span class="dot">★ ${x.rating}</span>` : ''}<span class="dot" id="dGen"></span></div>
+        ${x.overview ? `<p>${esc(x.overview)}</p>` : ''}
+        <div class="disc-actions">
+          <button class="btn primary" id="dTr" disabled>${icon('trailer')}Trailer</button>
+          ${kind === 'movie' ? `<button class="btn ghost" id="dTix">${icon('ticket')}Find tickets</button>` : ''}
+          <button class="btn quiet" id="dTmdb">More on TMDB</button>
+        </div>
+      </div></div>`);
+  m.classList.add('disc');
+  $$('[data-close]', m).forEach(b => b.onclick = closeModal);
+  $('#dTmdb', m).onclick = () => api.openExternal(`https://www.themoviedb.org/${kind}/${id}`);
+  $('#dTix', m) && ($('#dTix', m).onclick = () => api.openExternal(`https://www.google.com/search?q=${encodeURIComponent(x.title + ' movie tickets showtimes near me')}`));
+  const ex = await api.discoverExtra(kind, id);
+  if (!ex || !m.isConnected) return;
+  if (ex.backdrop) $('#dBg', m).innerHTML = `<img src="${img(ex.backdrop)}" alt="">`;
+  if (ex.genres?.length) $('#dGen', m).textContent = ex.genres.slice(0, 3).join(', ');
+  const tr = $('#dTr', m);
+  if (ex.trailerKey) { tr.disabled = false; tr.onclick = () => api.openExternal(`https://www.youtube.com/watch?v=${ex.trailerKey}`); } else tr.remove();
 }
 
 function onboardingHtml() {
@@ -236,7 +309,7 @@ function heroHtml() {
   if (!heroList.length) return '';
   heroIdx = 0; heroManual = false;
   return `<section class="hero tv ${S.firstPaint ? 'intro' : ''}" id="hero">
-    <div class="hero-media" id="heroMedia">${heroList.map((it, i) => `<div class="hero-slide ${i === 0 ? 'on' : ''}" data-i="${i}">${it.meta?.backdrop ? `<img src="${img(it.meta.backdrop)}" alt="" ${i > 2 ? 'loading="lazy"' : ''}>` : `<div class="thumb-fallback" style="--h:${hueOf(it.title)};position:absolute;inset:0"></div>`}</div>`).join('')}</div>
+    <div class="hero-media" id="heroMedia">${heroList.map((it, i) => `<div class="hero-slide ${i === 0 ? 'on' : ''}" data-i="${i}">${it.meta?.backdrop ? `<img src="${img(it.meta.backdrop)}" alt="" decoding="async" ${i > 2 ? 'loading="lazy"' : ''}>` : `<div class="thumb-fallback" style="--h:${hueOf(it.title)};position:absolute;inset:0"></div>`}</div>`).join('')}</div>
     <div class="lb top"></div><div class="lb bot"></div>
     <div class="hero-content" id="heroContent">${heroTextHtml(heroList[0])}</div>
     <div class="shelf-wrap"><div class="shelf" id="shelf" style="--hero-ms:${heroMs()}ms" role="listbox" aria-label="Featured titles">${heroList.map((it, i) => `
@@ -314,7 +387,7 @@ function spotlightHtml(list) {
       const m = it.meta;
       const sub = [m.year, it.type === 'tv' ? `${m.numberOfSeasons || 1} season${(m.numberOfSeasons || 1) > 1 ? 's' : ''}` : fmtRuntime(m.runtime)].filter(Boolean).join(' · ');
       return `<button class="spot-card" data-spot-id="${esc(it.id)}">
-        <div class="poster"><img src="${img(m.poster)}" alt="" loading="lazy"></div>
+        <div class="poster"><img src="${img(m.poster)}" alt="" loading="lazy" decoding="async"></div>
         <span class="kind" title="${it.type === 'tv' ? 'TV show' : 'Movie'}">${icon(it.type === 'tv' ? 'tv' : 'film')}</span>
         <span class="score">${ratingValue(it)}${icon('star')}</span>
         <div class="info"><b>${esc(m.title)}</b><small>${esc(sub)}</small></div>
@@ -454,6 +527,9 @@ function bindCommon(root) {
 
 // One delegated click handler for the whole app
 document.addEventListener('click', e => {
+  const dc = e.target.closest('[data-disc]');
+  if (dc) { e.preventDefault(); return openDiscoverItem(dc.dataset.disc); }
+  if (e.target.closest('[data-act="disc-refresh"]')) { S.discover = null; render(); return loadDiscover(true); }
   const dm = e.target.closest('[data-dismiss]');
   if (dm) { e.preventDefault(); e.stopPropagation(); return dismissContinue(dm.dataset.dismiss, dm.closest('.wide-card')); }
   const fb = e.target.closest('[data-flag]');
@@ -535,9 +611,11 @@ function onScroll() {
   scrollRaf = 0;
   const y = window.scrollY;
   document.body.classList.toggle('scrolled', y > 12);
-  const hero = $('#hero');
+  const hero = document.getElementById('hero');
   if (hero && !reduceMotion.matches) {
-    const h = hero.offsetHeight;
+    const h = hero._h || (hero._h = hero.offsetHeight);
+    if (y > h * 1.3 && hero._off) return;
+    hero._off = y > h * 1.3;
     const p = Math.max(0, Math.min(1, y / (h * 0.65)));
     hero.style.setProperty('--sy', Math.min(y, h));
     hero.style.setProperty('--lb', p.toFixed(3));
@@ -546,6 +624,7 @@ function onScroll() {
   }
 }
 addEventListener('scroll', () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(onScroll); }, { passive: true });
+addEventListener('resize', () => { const h = document.getElementById('hero'); if (h) h._h = 0; }, { passive: true });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopHero(); else if (S.view === 'home' && heroList.length > 1 && !heroManual && heroAuto()) { clearTimeout(heroTimer); heroTimer = setTimeout(() => setHero(heroIdx + 1), heroMs()); } });
 
 /* ================= Detail page ================= */
@@ -566,7 +645,9 @@ function openDetail(id, { keepSeason } = {}) {
   const reopening = !layer.hidden && S.detailId === id;
   S.detailId = id;
   const m = it.meta || {};
-  const seasonNums = [...new Set(Object.values(it.episodes || {}).map(e => e.season))].sort((a, b) => a - b);
+  const ownedSeasons = [...new Set(Object.values(it.episodes || {}).map(e => e.season))];
+  const gaps = it.type === 'tv' ? missingInfo(it) : null;
+  const seasonNums = [...new Set([...ownedSeasons, ...(gaps?.aired || [])])].sort((a, b) => a - b);
   const curSeason = keepSeason ?? (it.type === 'tv' ? nextEpisode(it)?.season ?? seasonNums[0] : null);
   const facts = [];
   if (m.directors?.length) facts.push(['Director', m.directors.join(', ')]);
@@ -606,7 +687,8 @@ function openDetail(id, { keepSeason } = {}) {
       ${m.overview ? `<p class="overview">${esc(m.overview)}</p>` : ''}
       ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : ''}
       ${it.type === 'tv' ? `<div><h3 class="h3">Episodes</h3>
-        ${seasonNums.length > 1 ? `<div class="seasons" role="group" aria-label="Seasons" style="margin:12px 0 10px">${seasonNums.map(sn => `<button class="chip" data-season="${sn}" aria-pressed="${sn === curSeason}">${esc(m.seasons?.[sn]?.name || 'Season ' + sn)}</button>`).join('')}</div>` : ''}
+        ${showStatusHtml(it, gaps)}
+        ${seasonNums.length > 1 ? `<div class="seasons" role="group" aria-label="Seasons" style="margin:12px 0 10px">${seasonNums.map(sn => `<button class="chip ${ownedSeasons.includes(sn) ? '' : 'not-owned'}" data-season="${sn}" aria-pressed="${sn === curSeason}" ${ownedSeasons.includes(sn) ? '' : 'title="Not on your PC"'}>${esc(m.seasons?.[sn]?.name || m.allSeasons?.find(x => x.n === sn)?.name || 'Season ' + sn)}${gaps?.bySeason[sn] ? `<i class="miss-n">${gaps.bySeason[sn]}</i>` : ''}</button>`).join('')}</div>` : ''}
         <div class="episodes" id="eps">${episodesHtml(it, curSeason)}</div></div>` : ''}
       ${m.cast?.length ? `<div><h3 class="h3">Cast</h3><div class="cast">${m.cast.map(c => `<div class="person"><div class="ph">${c.photo ? `<img src="${img(c.photo)}" alt="" loading="lazy">` : esc(c.name[0])}</div><b>${esc(c.name)}</b><small>${esc(c.character)}</small></div>`).join('')}</div></div>` : ''}
       ${(() => { const c = collectionOf(it); return c.length > 1 ? miniRow(m.collection || 'Collection', c) : ''; })()}
@@ -643,9 +725,80 @@ function openDetail(id, { keepSeason } = {}) {
   bindEpisodes(it);
 }
 
+/* ---------- Missing episodes / new seasons ---------- */
+const today = () => new Date().toISOString().slice(0, 10);
+function missingInfo(it) {
+  const m = it.meta || {};
+  const all = m.allSeasons || [];
+  if (!all.length) return null;
+  const now = today();
+  const have = new Set(Object.values(it.episodes || {}).flatMap(e => {
+    const out = [`${e.season}x${e.episode}`];
+    if (e.episodeEnd) for (let n = e.episode + 1; n <= e.episodeEnd; n++) out.push(`${e.season}x${n}`);
+    return out;
+  }));
+  const bySeason = {}, list = {}, aired = [];
+  let total = 0, airedCount = 0;
+  for (const s of all) {
+    if (!s.air || s.air > now) continue;
+    aired.push(s.n);
+    let nums;
+    const known = m.seasons?.[s.n]?.episodes;
+    if (known) nums = Object.entries(known).filter(([, e]) => e.airDate && e.airDate <= now).map(([n]) => +n);
+    else {
+      // season we have no files for: count episodes aired so far
+      let cnt = s.count || 0;
+      if (m.lastEp && m.lastEp.season === s.n) cnt = Math.min(cnt, m.lastEp.episode);
+      nums = Array.from({ length: cnt }, (_, i) => i + 1);
+    }
+    airedCount += nums.length;
+    const miss = nums.filter(n => !have.has(`${s.n}x${n}`));
+    if (miss.length) { bySeason[s.n] = miss.length; list[s.n] = miss; total += miss.length; }
+  }
+  return { bySeason, list, total, aired, airedCount, haveCount: airedCount - total };
+}
+function showStatusHtml(it, gaps) {
+  const m = it.meta || {};
+  const bits = [];
+  if (gaps?.total) bits.push(`<span class="st warn">${icon('info')}You have ${gaps.haveCount} of ${gaps.airedCount} episodes · <b>${gaps.total} missing</b></span>`);
+  else if (gaps && gaps.airedCount) bits.push(`<span class="st ok">${icon('check')}Every aired episode is on your PC</span>`);
+  const maxOwned = Math.max(0, ...Object.values(it.episodes || {}).map(e => e.season));
+  if (m.lastEp && m.lastEp.season > maxOwned) bits.push(`<span class="st new">${icon('flag')}Season ${m.lastEp.season} is out</span>`);
+  if (m.nextEp?.airDate) bits.push(`<span class="st">${icon('clock')}Next: S${m.nextEp.season} E${m.nextEp.episode} on ${fmtDate(m.nextEp.airDate)}</span>`);
+  else if (/ended|canceled/i.test(m.status || '')) bits.push(`<span class="st muted">${esc(m.status === 'Ended' ? 'Series ended' : m.status)}</span>`);
+  return bits.length ? `<div class="show-status">${bits.join('')}</div>` : '';
+}
+function fmtDate(d) { try { return new Date(d + 'T00:00:00').toLocaleDateString([], { day: 'numeric', month: 'short', year: new Date(d).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); } catch { return d; } }
+// Shows with something new: newer season out, newer episodes out, or an episode coming soon
+function showNews(it) {
+  const m = it.meta; if (!m || it.type !== 'tv') return null;
+  const eps = Object.values(it.episodes || {});
+  const maxS = Math.max(0, ...eps.map(e => e.season));
+  const maxE = Math.max(0, ...eps.filter(e => e.season === maxS).map(e => e.episodeEnd || e.episode));
+  if (m.lastEp && m.lastEp.season > maxS) return { kind: 'season', text: `Season ${m.lastEp.season} is out`, date: m.lastEp.airDate };
+  if (m.lastEp && m.lastEp.season === maxS && m.lastEp.episode > maxE) { const n = m.lastEp.episode - maxE; return { kind: 'eps', text: `${n} new episode${n > 1 ? 's' : ''} out`, date: m.lastEp.airDate }; }
+  if (m.nextEp?.airDate) return { kind: 'soon', text: `S${m.nextEp.season} E${m.nextEp.episode} · ${fmtDate(m.nextEp.airDate)}`, date: m.nextEp.airDate };
+  return null;
+}
+
 function episodesHtml(it, season) {
   const eps = sortedEps(it).filter(e => e.season === season);
-  return eps.map((e, i) => {
+  const gaps = missingInfo(it);
+  const missing = gaps?.list[season] || [];
+  const known = it.meta?.seasons?.[season]?.episodes;
+  if (!eps.length && missing.length) {
+    return `<div class="ep-missing-season">${icon('info')}<div><b>Not on your PC</b><p>${missing.length} episode${missing.length > 1 ? 's' : ''} aired in this season.</p></div></div>`;
+  }
+  const owned = eps.map(e => ({ kind: 'have', n: e.episode, e }));
+  const gone = known ? missing.map(n => ({ kind: 'miss', n })) : [];
+  return [...owned, ...gone].sort((a, b) => a.n - b.n).map((x, i) => {
+    if (x.kind === 'miss') {
+      const em = known[x.n] || {};
+      return `<div class="ep missing" style="--i:${i}"><span class="n">${x.n}</span>
+        <span class="shot"><span class="thumb-fallback" style="--h:${hueOf(it.title + x.n)};position:absolute;inset:0;opacity:.35"></span><span class="miss-tag">Missing</span></span>
+        <span class="t"><b>${esc(em.title || `Episode ${x.n}`)}</b>${em.airDate ? `<p>Aired ${esc(fmtDate(em.airDate))}</p>` : ''}</span><span class="rt"></span></div>`;
+    }
+    const e = x.e;
     const em = it.meta?.seasons?.[season]?.episodes?.[e.episode] || {};
     const f = fraction(e.path);
     return `<button class="ep" data-ep="${e.season}x${e.episode}" style="--i:${i}">
@@ -1095,7 +1248,7 @@ function applyState(st) {
   window.__players = st.players;
   document.body.classList.toggle('reduce-motion', !!st.settings?.reduceMotion);
   document.body.classList.toggle('no-hero-auto', st.settings?.heroAutoplay === false);
-  Object.assign(S, { allItems: st.items, progress: st.progress, settings: st.settings, builtIn: st.builtIn || [], scanReport: st.scanReport || null, dismissed: st.dismissed || {}, players: st.players, folders: st.folders, online: st.online });
+  Object.assign(S, { allItems: st.items, progress: st.progress, settings: st.settings, builtIn: st.builtIn || [], scanReport: st.scanReport || null, dismissed: st.dismissed || {}, intros: st.intros || {}, players: st.players, folders: st.folders, online: st.online });
   splitItems();
   render();
 }

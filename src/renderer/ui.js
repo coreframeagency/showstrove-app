@@ -137,9 +137,11 @@ function enableDragScroll() {
     const { el, moved } = st; let v = st.v * 16; st = null;
     if (!moved) return;
     suppress = true; setTimeout(() => { suppress = false; }, 0);
-    const glide = () => {
-      if (Math.abs(v) < 0.4 || reduceMotion.matches) { el.classList.remove('dragging'); el.dispatchEvent(new Event('scroll')); return; }
-      el.scrollLeft += v; v *= 0.94; requestAnimationFrame(glide);
+    let lastT = performance.now();
+    const glide = now => {
+      const dt = Math.min(48, now - lastT) / 16.67; lastT = now;
+      if (Math.abs(v) < 0.3 || reduceMotion.matches) { el.classList.remove('dragging'); el.dispatchEvent(new Event('scroll')); return; }
+      el.scrollLeft += v * dt; v *= Math.pow(0.95, dt); requestAnimationFrame(glide);
     };
     requestAnimationFrame(glide);
   });
@@ -151,10 +153,13 @@ function enableDragScroll() {
 /* ---------- Apple TV tilt: cards lean toward the cursor and catch the light ---------- */
 function enableTilt() {
   if (reduceMotion.matches) return;
-  let cur = null;
+  let cur = null, raf = 0, last = null;
   const SEL = '.card:not(.detail-poster), .tile, .wide-card';
   document.addEventListener('pointermove', e => {
     if (e.pointerType !== 'mouse') return;
+    last = e; if (!raf) raf = requestAnimationFrame(() => { raf = 0; tiltFrame(last); });
+  }, { passive: true });
+  function tiltFrame(e) {
     const el = e.target.closest(SEL);
     if (cur && cur !== el) { cur.classList.remove('tilting'); cur.style.removeProperty('--rx'); cur.style.removeProperty('--ry'); cur = null; }
     if (!el || el.closest('.dragging')) return;
@@ -167,6 +172,6 @@ function enableTilt() {
     el.style.setProperty('--gx', (x * 100).toFixed(1) + '%');
     el.style.setProperty('--gy', (y * 100).toFixed(1) + '%');
     el.classList.add('tilting'); cur = el;
-  }, { passive: true });
+  }
   document.addEventListener('pointerleave', () => { cur?.classList.remove('tilting'); cur = null; });
 }

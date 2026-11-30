@@ -13,6 +13,10 @@ const tx = require('./transcode');
 // Lets the built-in player switch audio tracks (e.g. Japanese / English dub)
 app.commandLine.appendSwitch('enable-experimental-web-platform-features');
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
+// Smoother scrolling and animations: wheel smoothing + GPU raster/compositing
+app.commandLine.appendSwitch('enable-smooth-scrolling');
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
 
 protocol.registerSchemesAsPrivileged([{
   scheme: 'cv', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, bypassCSP: true }
@@ -78,6 +82,7 @@ function stateForUi() {
     builtIn: Object.keys(require('./builtin-keys')),
     scanReport: store.data.scanReport || null,
     dismissed: store.data.dismissed || {},
+    intros: store.data.intros || {},
     players: detectPlayers(store.settings).map(({ id, name }) => ({ id, name })),
     online: net.isOnline()
   };
@@ -160,6 +165,13 @@ ipcMain.handle('play', async (_e, { id, season, episode, playerId, skipSubs }) =
   return { mode: 'external' };
 });
 
+ipcMain.handle('discover', async (_e, force) => {
+  try { return await require('./metadata').discover(store, { force: !!force }); }
+  catch (e) { return store.data.discover ? { ...store.data.discover, offline: true } : { error: e.message }; }
+});
+ipcMain.handle('discover-extra', async (_e, { kind, id }) => {
+  try { return await require('./metadata').discoverExtra(store, kind, id); } catch { return null; }
+});
 ipcMain.handle('probe', async (_e, file) => {
   const info = await tx.probe(file);
   return info ? { ...info, canConvert: tx.available(), txBase: `cv://tx/${enc(file)}` } : { canConvert: false };
@@ -186,6 +198,13 @@ ipcMain.handle('dismiss-continue', (_e, { id, undo }) => {
   if (undo) delete store.data.dismissed[id]; else store.data.dismissed[id] = Date.now();
   store.save();
   return store.data.dismissed;
+});
+// Skip intro: where a show's opening ends (learned when you mark it once in the player)
+ipcMain.handle('set-intro', (_e, { id, start, end }) => {
+  store.data.intros ||= {};
+  if (end == null) delete store.data.intros[id]; else store.data.intros[id] = { start: Math.max(0, start || 0), end };
+  store.save();
+  return store.data.intros;
 });
 ipcMain.handle('save-progress', (_e, { file, pos, dur }) => {
   if (!file || !dur) return;

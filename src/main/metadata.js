@@ -269,7 +269,11 @@ async function fetchTv(store, item, settings) {
     ...extra, poster, backdrop, cast,
     creators: (d.created_by || []).map(c => c.name), networks: (d.networks || []).map(n => n.name),
     status: d.status, numberOfSeasons: d.number_of_seasons, numberOfEpisodes: d.number_of_episodes,
-    trailerKey: trailer(d.videos), seasons, logo, recIds: recIds(d), schema: 2, fetchedAt: Date.now()
+    trailerKey: trailer(d.videos), seasons, logo, recIds: recIds(d), schema: 3, fetchedAt: Date.now(),
+    // For "missing episodes" and "new season out" / "next episode on …"
+    allSeasons: (d.seasons || []).filter(x => x.season_number > 0).map(x => ({ n: x.season_number, count: x.episode_count, air: x.air_date, name: x.name })),
+    lastEp: d.last_episode_to_air ? { season: d.last_episode_to_air.season_number, episode: d.last_episode_to_air.episode_number, airDate: d.last_episode_to_air.air_date, name: d.last_episode_to_air.name } : null,
+    nextEp: d.next_episode_to_air ? { season: d.next_episode_to_air.season_number, episode: d.next_episode_to_air.episode_number, airDate: d.next_episode_to_air.air_date, name: d.next_episode_to_air.name } : null
   };
 }
 
@@ -308,7 +312,10 @@ async function runQueue(store, { onProgress, onItem, onError, retryNotFound = fa
         if (missing) it.metaStatus = 'pending';
       }
     }
-    for (const it of Object.values(store.data.items)) if (it.metaStatus === 'ok' && it.meta && (it.meta.schema || 1) < 2) it.metaStatus = 'pending';
+    for (const it of Object.values(store.data.items)) if (it.metaStatus === 'ok' && it.meta && (it.meta.schema || 1) < (it.type === 'tv' ? 3 : 2)) it.metaStatus = 'pending';
+    // Shows still airing: re-check every 3 days for new episodes / seasons
+    const stale = Date.now() - 3 * 864e5;
+    for (const it of Object.values(store.data.items)) if (it.type === 'tv' && it.metaStatus === 'ok' && /returning|production|planned/i.test(it.meta?.status || '') && (it.meta.fetchedAt || 0) < stale) it.metaStatus = 'pending';
     if ((store.data.matcher || 0) < 2) {
       for (const it of Object.values(store.data.items)) if (it.metaStatus === 'notfound' || it.metaStatus === 'error') it.metaStatus = 'pending';
       store.data.matcher = 2;
@@ -344,4 +351,50 @@ async function runQueue(store, { onProgress, onItem, onError, retryNotFound = fa
   } finally { running = false; store.save(); }
 }
 
-module.exports = { runQueue, fetchItem, searchTmdb, OfflineError };
+/* ---------- Discover: in cinemas, coming soon, trending (cached, refreshed twice a day) ---------- */
+async function discover(store, { force = false } = {}) {
+  const settings = store.settings;
+  const cached = store.data.discover;
+  if (!settings.tmdbKey) return cached || null;
+  if (!force && cached && Date.now() - cached.at < 12 * 3600e3) return cached;
+  const region = (settings.region || 'US').toUpperCase();
+  const owned = new Map();
+  for (const it of Object.values(store.data.items)) if (it.meta?.tmdbId) owned.set(`${it.type}:${it.meta.tmdbId}`, it.id);
+  const shape = async (r, kind) => ({
+    tmdbId: r.id, kind: kind || r.media_type || 'movie', title: r.title || r.name,
+    date: r.release_date || r.first_air_date || null, overview: r.overview, rating: r.vote_average ? +r.vote_average.toFixed(1) : null,
+    poster: await cacheImage(store, r.poster_path, 'w342'), backdrop: null, backdropPath: r.backdrop_path || null,
+    owned: owned.get(`${kind || r.media_type || 'movie'}:${r.id}`) || null
+  });
+  const list = async (p, params, kind, min = 6) => {
+    let r = await tmdb(p, params, settings);
+    if ((r.results || []).length < min && params.region) { const { region: _r, ...rest } = params; r = await tmdb(p, rest, settings); }
+    const out = [];
+    for (const x of (r.results || []).filter(x => x.poster_path && !x.adult).slice(0, 20)) out.push(await shape(x, kind));
+    return out;
+  };
+  try {
+    const [nowPlaying, upcoming, trending] = await Promise.all([
+      list('/movie/now_playing', { region }, 'movie'),
+      list('/movie/upcoming', { region }, 'movie'),
+      list('/trending/all/week', {}, null)
+    ]);
+    const today = new Date().toISOString().slice(0, 10);
+    const data = { at: Date.now(), region, nowPlaying, upcoming: upcoming.filter(x => !x.date || x.date >= today).sort((a, b) => String(a.date).localeCompare(String(b.date))), trending: trending.filter(x => x.kind === 'movie' || x.kind === 'tv') };
+    store.data.discover = data; store.save();
+    return data;
+  } catch (e) {
+    if (cached) return { ...cached, offline: true };
+    throw e;
+  }
+}
+async function discoverExtra(store, kind, id) {
+  const d = await tmdb(`/${kind}/${id}`, { append_to_response: 'videos' }, store.settings);
+  return {
+    backdrop: await cacheImage(store, d.backdrop_path, 'w1280'),
+    trailerKey: trailer(d.videos), runtime: d.runtime || d.episode_run_time?.[0] || null,
+    genres: (d.genres || []).map(g => g.name), tagline: d.tagline || '', status: d.status
+  };
+}
+
+module.exports = { runQueue, fetchItem, searchTmdb, OfflineError, discover, discoverExtra };

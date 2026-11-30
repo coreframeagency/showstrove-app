@@ -34,6 +34,7 @@ const Player = (() => {
       <div class="pl-spinner" id="plSpin"></div>
       <div class="pl-flash" id="plFlash"></div>
       <div class="pl-osd" id="plOsd"></div>
+      <button class="pl-skip" id="plSkip" hidden>${icon('skip')}<span>Skip intro</span></button>
       <div class="pl-top"><button class="icon-btn" id="plBack" aria-label="Close player">${icon('left', 'lg')}</button><h2>${esc(d.title)}</h2></div>
       <div class="pl-bottom">
         <div class="seek" id="plSeek"><div class="rail"><div class="buf" id="plBuf"></div><div class="done" id="plDone"></div></div><div class="knob" id="plKnob"></div><div class="tip" id="plTip">0:00</div></div>
@@ -190,6 +191,10 @@ const Player = (() => {
       ${at.length > 1 ? `<h4>Audio</h4>${at.map((t, i) => `<button class="opt ${t.enabled ? 'sel' : ''}" data-at="${i}">${icon('check')}${esc(t.label || t.language || 'Track ' + (i + 1))}</button>`).join('')}` : ''}
       ${ft.length ? `<h4>Audio</h4>${ft.map(t => `<button class="opt ${(txs ? txs.audio : 0) === t.index ? 'sel' : ''}" data-ft="${t.index}">${icon('check')}${esc(t.label || 'Track ' + (t.index + 1))}</button>`).join('')}` : ''}
       <h4>Speed</h4>${speeds.map(s => `<button class="opt ${v.playbackRate === s ? 'sel' : ''}" data-sp="${s}">${icon('check')}<span class="num">${s === 1 ? 'Normal' : s + '×'}</span></button>`).join('')}
+      ${ctx?.item?.type === 'tv' ? `<h4>Skip intro for this show</h4>
+        ${T() < 900 ? `<button class="opt" data-intro="end">${icon('skip')}The intro ends here (${fmtTime(T())})</button>` : ''}
+        ${S.intros?.[ctx.id] ? `<button class="opt" data-intro="clear">${icon('x')}Forget intro (${fmtTime(S.intros[ctx.id].start)}–${fmtTime(S.intros[ctx.id].end)})</button>` : ''}
+        ${T() >= 900 && !S.intros?.[ctx.id] ? '<p class="opt-hint">Open this menu right after the opening song ends to set it.</p>' : ''}` : ''}
       <h4>Something wrong?</h4><button class="opt" data-ext="1">${icon('external')}Open in another player</button>`);
     menu.onclick = e => {
       e.stopPropagation();
@@ -198,6 +203,14 @@ const Player = (() => {
       if (b.dataset.ft !== undefined) { closeMenu(); osd('Switching audio…'); startTx(txs ? txs.mode : 'audio', T(), +b.dataset.ft); }
       if (b.dataset.sp) { v.playbackRate = +b.dataset.sp; osd(`Speed ${v.playbackRate}×`); audioMenu(); }
       if (b.dataset.ext) { closeMenu(); handOff(); }
+      if (b.dataset.intro === 'end') {
+        const end = T();
+        // Most openings are 60–110 s long: assume it started about 90 s before the end you marked (or at 0)
+        const start = Math.max(0, end - 95);
+        api.setIntro(ctx.id, start, end).then(m => { S.intros = m; skipW = null; });
+        closeMenu(); osd(`Got it. Skip intro will jump to ${fmtTime(end)} on every episode`, 2600);
+      }
+      if (b.dataset.intro === 'clear') { api.setIntro(ctx.id, null, null).then(m => { S.intros = m; skipW = null; }); closeMenu(); osd('Intro forgotten'); }
     };
   }
 
@@ -213,6 +226,44 @@ const Player = (() => {
     L.classList.remove('idle'); clearTimeout(hideT);
     hideT = setTimeout(() => { if (!v.paused && !menu) L.classList.add('idle'); }, 2600);
   }
+  /* ---------- Skip intro / recap / credits ---------- */
+  const RE_INTRO = /\b(op|opening|intro|introduction|title sequence|theme song|main titles?|opening credits)\b/i;
+  const RE_RECAP = /\b(recap|previously)\b/i;
+  const RE_CREDITS = /\b(ed|ending|end credits|credits|outro|closing)\b/i;
+  function skipWindows() {
+    const out = [];
+    for (const c of info?.chapters || []) {
+      if (c.end - c.start < 8 || c.end - c.start > 240 && !RE_CREDITS.test(c.title)) continue;
+      if (RE_RECAP.test(c.title)) out.push({ kind: 'recap', start: c.start, end: c.end });
+      else if (RE_INTRO.test(c.title)) out.push({ kind: 'intro', start: c.start, end: c.end });
+      else if (RE_CREDITS.test(c.title) && c.start > (D() || c.end) * 0.6) out.push({ kind: 'credits', start: c.start, end: c.end });
+    }
+    const learned = ctx?.item?.type === 'tv' ? S.intros?.[ctx.id] : null;
+    if (learned && !out.some(w => w.kind === 'intro')) out.push({ kind: 'intro', start: learned.start, end: learned.end, learned: true });
+    return out;
+  }
+  let skipW = null;
+  function updateSkip(t) {
+    const btn = $('#plSkip'); if (!btn) return;
+    const w = skipWindows().find(x => t >= x.start - 1 && t < x.end - 3);
+    if (w && w.kind === 'credits') {
+      // Credits rolling: offer the next episode early instead of a skip button
+      if (data.next && !$('.pl-card')) upNext(S.settings?.autoNext !== false);
+      if (!data.next) { showSkip(btn, w, 'Skip credits'); return; }
+      btn.hidden = true; skipW = null; return;
+    }
+    if (w) showSkip(btn, w, w.kind === 'recap' ? 'Skip recap' : 'Skip intro');
+    else if (!btn.hidden) { btn.hidden = true; skipW = null; }
+  }
+  function showSkip(btn, w, label) {
+    if (skipW === w.start + ':' + w.kind) return;
+    skipW = w.start + ':' + w.kind;
+    btn.querySelector('span').textContent = label;
+    btn.hidden = false; btn.classList.remove('in'); void btn.offsetWidth; btn.classList.add('in');
+    btn.onclick = e => { e.stopPropagation(); seekTo(w.end); btn.hidden = true; osd(label.replace('Skip', 'Skipped')); };
+  }
+  function doSkip() { const b = $('#plSkip'); if (b && !b.hidden) b.click(); }
+
   function tick() {
     if (!isOpen() || !$('#plDone')) return;
     const d = D(), t = seekPending ?? T();
@@ -221,6 +272,7 @@ const Player = (() => {
     $('#plTime').textContent = `${fmtTime(t)} / ${fmtTime(d)}`;
     if (!saveT) saveT = setTimeout(() => { saveT = 0; save(); }, 5000);
     if (data.next && d && d - t < 25 && d - t > 1 && !$('.pl-card')) upNext(false);
+    updateSkip(t);
   }
   function buffered() {
     if (!isOpen() || !$('#plBuf')) return;
@@ -264,6 +316,7 @@ const Player = (() => {
       backspace: () => { v.playbackRate = 1; osd('Speed normal'); },
       '=': () => sizeSubs(2), '-': () => sizeSubs(-2),
       n: () => data.next && playNext(),
+      i: doSkip,
       escape: () => { if (menu) return closeMenu(); if (document.body.classList.contains('fullscreen')) api.setFullscreen(false); else close(); }
     };
     if (map[k]) { e.preventDefault(); e.stopPropagation(); map[k](); wake(); }

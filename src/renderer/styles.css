@@ -975,3 +975,75 @@ details.more.quiet { opacity: .8; }
 .wide-card .dismiss:hover { background: oklch(0.6 0.2 25 / .9); }
 .toast.act { display: flex; align-items: center; gap: 14px; pointer-events: auto; }
 .toast.act .btn { padding: 6px 14px; font-size: 13px; min-height: 0; }
+
+/* ---------- Smoother motion (v1.1.0) ---------- */
+/* No live blur on things that repeat on every card: blur under each card while scrolling is the #1 cause of stutter */
+.card .badge-rating, .card .watched, .flag-btn, .wide-card .dismiss, .spot-card .kind, .row-arrow span { -webkit-backdrop-filter: none; backdrop-filter: none; background: oklch(0.14 0.01 260 / .88); }
+/* Hover lift: move with transform only, fade the glow in on its own layer (no box-shadow animation) */
+.card .poster, .card:hover .poster { box-shadow: var(--sh-1), inset 0 0 0 1px var(--line); transition: transform 450ms var(--ease-out); }
+.card::before { content: ''; position: absolute; left: 4%; right: 4%; top: 6%; aspect-ratio: 2/3.2; border-radius: var(--r-md); z-index: -1; pointer-events: none;
+  box-shadow: 0 22px 50px color-mix(in oklch, var(--card-amb, var(--accent)) 38%, transparent), var(--sh-3); opacity: 0; transform: translateY(0); transition: opacity 450ms var(--ease-out), transform 450ms var(--ease-out); }
+.card.land::before { aspect-ratio: 16/9.6; }
+.card:hover::before { opacity: 1; transform: translateY(-6px); }
+.card:hover .poster img { transform: scale(1.05); transition: transform 900ms var(--ease-out); }
+.card .poster img, .wide-card .shot img { backface-visibility: hidden; }
+.wide-card .shot { transition: transform 450ms var(--ease-out); }
+/* Shelf tiles: scale only (never animate width), dim with an overlay instead of a filter */
+.tile { transition: transform 520ms var(--ease-out); will-change: transform; }
+.tile:not(.on) .poster, .tile:not(.on):hover .poster { filter: none; }
+.tile .poster::before { content: ''; position: absolute; inset: 0; z-index: 1; background: oklch(0.08 0.01 260 / .32); opacity: 1; transition: opacity 400ms var(--ease-out); pointer-events: none; }
+.tile.on .poster::before, .tile:hover .poster::before { opacity: 0; }
+/* Rows below the fold aren't laid out or painted until you get near them */
+.section { content-visibility: auto; contain-intrinsic-size: auto 420px; }
+.row { overscroll-behavior-x: contain; }
+/* Gentler reveal as rows come into view */
+.reveal .card, .reveal .wide-card { transform: translateY(18px); transition: opacity 700ms var(--ease-out), transform 800ms var(--ease-out); transition-delay: calc(min(var(--i, 0), 8) * 35ms); }
+html { scroll-behavior: auto; }
+.card { isolation: isolate; }
+
+/* ---------- Missing episodes / show status ---------- */
+.show-status { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.show-status .st { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 99px; font-size: 13.5px; color: var(--text-2); background: oklch(1 0 0 / .05); box-shadow: inset 0 0 0 1px var(--line); }
+.show-status .st .ic { width: 15px; height: 15px; }
+.show-status .st.warn { color: oklch(0.86 0.12 75); background: oklch(0.8 0.15 75 / .1); box-shadow: inset 0 0 0 1px oklch(0.8 0.15 75 / .3); }
+.show-status .st.ok { color: var(--ok); }
+.show-status .st.new { color: #0b0b0f; background: oklch(0.86 0.16 150); box-shadow: none; font-weight: 600; }
+.show-status .st.muted { color: var(--text-3); }
+.seasons .chip.not-owned { opacity: .6; border-style: dashed; }
+.seasons .chip .miss-n { display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 8px; padding: 0 6px; border-radius: 99px; font: 700 11px/1 var(--font-ui); font-style: normal; color: #0b0b0f; background: oklch(0.8 0.15 75); }
+.ep.missing { opacity: .55; cursor: default; }
+.ep.missing:hover { background: none; }
+.ep.missing .miss-tag { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: 99px; font: 700 10.5px/1 var(--font-ui); letter-spacing: .05em; text-transform: uppercase; color: oklch(0.86 0.12 75); background: oklch(0.14 0.01 260 / .9); }
+.ep-missing-season { display: flex; gap: 14px; align-items: center; padding: 18px 20px; border-radius: 16px; background: oklch(1 0 0 / .04); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-2); }
+.ep-missing-season p { color: var(--text-3); font-size: 14px; margin-top: 2px; }
+
+/* ---------- Discover ---------- */
+.discover .section:first-of-type { margin-top: 8px; }
+.dcard .cap small, .news-card .cap small { color: var(--text-3); }
+.own-tag { position: absolute; left: 8px; bottom: 8px; padding: 4px 9px; border-radius: 99px; font: 600 11px/1 var(--font-ui); color: #0b0b0f; background: oklch(0.86 0.16 150); }
+.news-tag { position: absolute; left: 8px; right: 8px; bottom: 8px; padding: 7px 10px; border-radius: 10px; font: 600 12.5px/1.2 var(--font-ui); text-align: center; color: #0b0b0f; background: oklch(0.86 0.16 150); box-shadow: 0 6px 18px oklch(0 0 0 / .4); }
+.news-card.soon .news-tag { background: oklch(0.95 0.01 260); }
+.news-card.eps .news-tag { background: oklch(0.82 0.14 75); }
+.spinner { width: 34px; height: 34px; margin: 0 auto 12px; border-radius: 50%; border: 3px solid oklch(1 0 0 / .15); border-top-color: var(--text); animation: spin 900ms linear infinite; }
+.modal.disc { width: min(760px, 100%); padding: 0; overflow: hidden; }
+.disc-modal { position: relative; }
+.disc-bg { position: relative; aspect-ratio: 16/8; background: var(--surface-2); overflow: hidden; }
+.disc-bg img { width: 100%; height: 100%; object-fit: cover; }
+.disc-bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, var(--surface-1) 2%, transparent 60%); }
+.disc-x { position: absolute; top: 14px; right: 14px; z-index: 2; background: oklch(0.12 0.01 260 / .7); }
+.disc-body { position: relative; display: grid; gap: 14px; padding: 0 28px 28px; margin-top: -70px; }
+.disc-body h2 { font: 700 34px/1.1 var(--font-display); letter-spacing: -0.02em; }
+.disc-body p { color: var(--text-2); line-height: 1.55; }
+.disc-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+
+/* Skip intro / recap / credits */
+.pl-skip { position: absolute; right: clamp(16px, 3vw, 40px); bottom: 120px; z-index: 6; display: inline-flex; align-items: center; gap: 10px; padding: 14px 22px 14px 18px; border-radius: 14px; font: 600 16px/1 var(--font-ui); color: #0b0b0f; background: oklch(0.97 0.005 260); box-shadow: 0 10px 40px oklch(0 0 0 / .5); cursor: pointer; }
+.pl-skip[hidden] { display: none; }
+.pl-skip .ic { width: 18px; height: 18px; }
+.pl-skip.in { animation: skipIn 380ms var(--ease-out) both; }
+.pl-skip:hover { transform: scale(1.03); }
+@keyframes skipIn { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+#playerLayer.idle .pl-skip { opacity: 1; } /* stays visible while controls hide */
+.opt-hint { padding: 6px 12px 10px; color: var(--text-3); font-size: 13px; }
+.page.discover { padding-left: 0; padding-right: 0; }
+.page.discover .page-head, .page.discover .inline-empty, .page.discover .banner { margin-left: var(--pad-x); margin-right: var(--pad-x); }

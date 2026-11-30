@@ -37,8 +37,18 @@ function probe(file) {
           audio.push({ index: n++, codec: m[3], lang: m[1] || '', channels: ch, label: [langName(m[1]), m[3].toUpperCase(), ch].filter(Boolean).join(' · ') });
         }
       }
+      // Chapters ("Opening", "Intro", "Ending", "Credits" …) for Skip intro / Skip credits
+      const chapters = [];
+      const lines = stderr.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const c = lines[i].match(/Chapter #\d+:\d+: start (\d+(?:\.\d+)?), end (\d+(?:\.\d+)?)/);
+        if (!c) continue;
+        let title = '';
+        for (let j = i + 1; j < Math.min(i + 4, lines.length); j++) { const t = lines[j].match(/^\s*title\s*:\s*(.+)$/); if (t) { title = t[1].trim(); break; } }
+        chapters.push({ start: +c[1], end: +c[2], title });
+      }
       const info = {
-        duration, video, audio,
+        duration, video, audio, chapters,
         audioOk: !audio.length || OK_AUDIO.has(audio[0].codec),
         videoOk: !video || (OK_VIDEO.has(video.codec) && !(video.codec === 'h264' && video.tenBit))
       };
