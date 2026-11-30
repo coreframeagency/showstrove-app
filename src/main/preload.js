@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('api', {
   onUpdate: on('update'),
   probe: (file) => ipcRenderer.invoke('probe', file),
   stopConvert: () => ipcRenderer.invoke('stop-convert'),
+  dismissContinue: (id, undo = false) => ipcRenderer.invoke('dismiss-continue', { id, undo }),
   setFlag: (id, level) => ipcRenderer.invoke('set-flag', { id, level }),
   setHidden: (id, hidden) => ipcRenderer.invoke('set-hidden', { id, hidden }),
   pinStatus: () => ipcRenderer.invoke('pin-status'),

@@ -967,3 +967,11 @@ details.more.quiet { opacity: .8; }
   .tile { width: 96px; }
   .hero-title:not(.has-logo) { font-size: clamp(28px, 5vw, 48px); }
 }
+
+/* Remove from Continue watching */
+.wide-card .dismiss { position: absolute; top: 10px; right: 10px; z-index: 3; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: oklch(0.12 0.01 260 / .72); backdrop-filter: blur(10px); box-shadow: inset 0 0 0 1px oklch(1 0 0 / .16); opacity: 0; transform: scale(.9); transition: opacity var(--t-fast), transform var(--t-fast), background var(--t-fast); cursor: pointer; }
+.wide-card .dismiss .ic { width: 15px; height: 15px; }
+.wide-card:hover .dismiss, .wide-card:focus-visible .dismiss, .wide-card .dismiss:focus-visible { opacity: 1; transform: none; }
+.wide-card .dismiss:hover { background: oklch(0.6 0.2 25 / .9); }
+.toast.act { display: flex; align-items: center; gap: 14px; pointer-events: auto; }
+.toast.act .btn { padding: 6px 14px; font-size: 13px; min-height: 0; }

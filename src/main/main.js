@@ -77,6 +77,7 @@ function stateForUi() {
     settings: store.userSettings,
     builtIn: Object.keys(require('./builtin-keys')),
     scanReport: store.data.scanReport || null,
+    dismissed: store.data.dismissed || {},
     players: detectPlayers(store.settings).map(({ id, name }) => ({ id, name })),
     online: net.isOnline()
   };
@@ -179,6 +180,13 @@ ipcMain.handle('add-subtitle-file', async (_e, { file }) => {
   return { label: path.basename(p), lang: '', url: `cv://sub/${enc(p)}` };
 });
 
+// Remove a title from Continue watching (your resume spot is kept; playing it again brings it back)
+ipcMain.handle('dismiss-continue', (_e, { id, undo }) => {
+  store.data.dismissed ||= {};
+  if (undo) delete store.data.dismissed[id]; else store.data.dismissed[id] = Date.now();
+  store.save();
+  return store.data.dismissed;
+});
 ipcMain.handle('save-progress', (_e, { file, pos, dur }) => {
   if (!file || !dur) return;
   store.data.progress[file] = { pos, dur, at: Date.now() };

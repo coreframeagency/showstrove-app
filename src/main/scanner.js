@@ -70,7 +70,8 @@ async function fileDate(p) {
   catch { return Date.now(); }
 }
 
-const keyOf = p => (p.type === 'tv' ? 't:' : 'm:') + p.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + (p.year ? '|' + p.year : '');
+const norm = t => t.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/^the /, '').trim();
+const keyOf = p => p.type === 'tv' ? 't:' + norm(p.title) : 'm:' + norm(p.title) + (p.year ? '|' + p.year : '');
 
 /**
  * Scan all folders and merge results into store.data.items.
@@ -82,8 +83,20 @@ async function scanLibrary(store) {
   const liveRoots = [];
   let added = 0;
   const skipped = [], offline = [];
-  const owner = new Map(); // movie file -> item it currently belongs to
-  for (const it of Object.values(items)) if (it.type === 'movie') for (const f of it.files) owner.set(f, it);
+  const owner = new Map(); // file -> { it, ek } it currently belongs to (so regrouping moves files, never duplicates)
+  for (const it of Object.values(items)) {
+    if (it.type === 'movie') for (const f of it.files) owner.set(f, { it });
+    else for (const [ek, e] of Object.entries(it.episodes)) owner.set(e.path, { it, ek });
+  }
+  const release = (file, keep) => {
+    const o = owner.get(file);
+    if (!o || o.it === keep) return;
+    if (o.ek) { if (o.it.episodes[o.ek]?.path === file) delete o.it.episodes[o.ek]; }
+    else o.it.files = o.it.files.filter(x => x !== file);
+    // carry your flag / hidden choice / progress-related picks over to the regrouped title
+    if (o.it.flag && !keep.flag) keep.flag = o.it.flag;
+    if (o.it.hidden !== undefined && keep.hidden === undefined) keep.hidden = o.it.hidden;
+  };
 
   for (const root of store.data.folders) {
     if (!fs.existsSync(root)) { offline.push(root); continue; } // drive unplugged: keep its items, don't delete
@@ -104,17 +117,18 @@ async function scanLibrary(store) {
         added++;
       } else if (!it.dateFromFile) { it.addedAt = await fileDate(f.path); it.dateFromFile = true; } // fix older entries once
       it.root = root;
+      if (!it.year && p.year) it.year = p.year;
       if (looksAdult(f.path, root)) it.autoAdult = true;
+      release(f.path, it);
       if (p.type === 'movie') {
-        const prevOwner = owner.get(f.path);
-        if (prevOwner && prevOwner !== it) prevOwner.files = prevOwner.files.filter(x => x !== f.path);
-        owner.set(f.path, it);
+        owner.set(f.path, { it });
         if (!it.files.includes(f.path)) it.files.push(f.path);
         it.files = it.files.filter(x => fs.existsSync(x)).sort();
       } else {
         const ek = `${p.season}x${p.episode}`;
         const prev = it.episodes[ek] || {};
         it.episodes[ek] = { ...prev, season: p.season, episode: p.episode, episodeEnd: p.episodeEnd, path: f.path, addedAt: prev.addedAt && prev.dateFromFile ? prev.addedAt : await fileDate(f.path), dateFromFile: true };
+        owner.set(f.path, { it, ek });
         it.latestAt = Math.max(it.latestAt || 0, it.episodes[ek].addedAt);
       }
     }
@@ -126,6 +140,7 @@ async function scanLibrary(store) {
     const rootLive = liveRoots.includes(it.root);
     const rootKnown = store.data.folders.includes(it.root);
     if (!rootKnown) { delete items[id]; removed++; continue; }
+    if (it.type === 'tv' ? !Object.keys(it.episodes).length : !it.files.length && !seen.has(id)) { delete items[id]; removed++; continue; }
     if (!rootLive) continue;
     if (it.type === 'tv') {
       for (const [k, ep] of Object.entries(it.episodes)) if (!fs.existsSync(ep.path)) delete it.episodes[k];

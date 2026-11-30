@@ -89,12 +89,54 @@ function parseMovieName(name) {
 
 // --- TV ---------------------------------------------------------------------
 const EP_PATTERNS = [
-  /^(.*?)[\s._-]*S(\d{1,2})[\s._-]*E(\d{1,3})(?:[\s._-]*E?(\d{1,3}))?/i, // S01E02 / S01E02E03
+  /^(.*?)[\s._-]*S(\d{1,2})[\s._-]*E(\d{1,3})(?:[._-]?E(\d{1,3})|-(\d{1,3})(?![\dp]))?(?!\d)/i, // S01E02 / S01E02E03 / S01E02-03
   /^(.*?)(?:^|[\s._-]+)(\d{1,2})x(\d{2,3})\b/i,                             // 1x02
   /^(.*?)[\s._-]*Season[\s._-]*(\d{1,2})[\s._-]*Episode[\s._-]*(\d{1,3})/i // Season 1 Episode 2
 ];
 
-function parseEpisode(fileName, parentDirs = []) {
+// "Attack on Titan Season 2", "Berserk S2", "Show 2nd Season", "Show Part 2" -> { show, season }
+function splitSeason(show) {
+  let season = 1;
+  const m = show.match(/^(.*?)[\s._-]+(?:s(\d{1,2})|season[\s._-]*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)[\s._-]*season)$/i);
+  if (m) { show = m[1]; season = +(m[2] || m[3] || m[4]); }
+  return { show, season };
+}
+// Anime / fansub style: "[SubsPlease] Berserk - 01 (1080p) [ABCD1234]", "Samurai Champloo - 03 - Title",
+// "Show Episode 5", "Show Ep.05", "Show E05", and plain "Show 07" inside a folder full of episodes.
+function parseAbsolute(name, parentDirs, siblings) {
+  const base = name.replace(/^(\s*\[[^\]]*\]\s*)+/, '').replace(/[._]+/g, ' ').trim();
+  const hasYear = /(^|\D)(19[2-9]\d|20[0-4]\d)(\D|$)/.test(base);
+  const dirName = parentDirs[0] ? cleanTitle(parentDirs[0]).replace(/\s*\(?(19|20)\d{2}\)?$/, '') : '';
+  const n = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const pats = [
+    [/^(?:episode|ep\.?|e)\s*(\d{1,3})(?:v\d)?(?=$|[\s\[\(-])/i, 'dir'],                  // "Episode 05" inside the show's folder
+    [/^(.*?)\s+-\s+(?:ep(?:isode)?\.?\s*)?(\d{1,4})(?:v\d)?(?=$|[\s\[\(-])/i, 'name'],     // Show - 01
+    [/^(.*?)\s+(?:episode|ep\.?|e)\s*(\d{1,4})(?:v\d)?(?=$|[\s\[\(-])/i, 'name']            // Show Episode 01 / Ep 01 / E01
+  ];
+  // "Show 07": only in a folder of episodes named after the show, and never when there's a year (that's a movie)
+  if (siblings >= 3 && !hasYear) pats.push([/^(.*?)\s+(\d{1,3})(?:v\d)?(?=$|\s*[\[\(-]|\s+[a-z])/i, 'bare']);
+  for (const [re, kind] of pats) {
+    const m = base.match(re);
+    if (!m) continue;
+    const epNum = kind === 'dir' ? m[1] : m[2];
+    if (/^(19|20)\d{2}$/.test(epNum)) continue; // a year, not an episode
+    let show = kind === 'dir' ? '' : cleanTitle(m[1] || '');
+    if (kind === 'bare' && (!dirName || !(n(dirName).startsWith(n(show)) || n(show).startsWith(n(dirName))) || !n(show))) continue;
+    if (!show) show = showFromDirs(parentDirs);
+    if (!show || show === 'Unknown Show') continue;
+    let year = null;
+    const sp = splitSeason(show);
+    show = sp.show;
+    const ym = show.match(/^(.*\S)\s+\(?((?:19|20)\d{2})\)?$/);
+    if (ym) { show = ym[1]; year = +ym[2]; }
+    const dirSeason = parentDirs.find(d => /^(season|series|s)[\s._-]*\d{1,2}$/i.test(d.trim()));
+    const season = dirSeason ? +dirSeason.match(/(\d{1,2})/)[1] : sp.season;
+    return { type: 'tv', title: show, year, season, episode: +epNum, episodeEnd: null };
+  }
+  return null;
+}
+
+function parseEpisode(fileName, parentDirs = [], { siblings = 1 } = {}) {
   const name = path.parse(fileName).name;
   for (const re of EP_PATTERNS) {
     const m = name.match(re);
@@ -104,9 +146,11 @@ function parseEpisode(fileName, parentDirs = []) {
       if (!show) show = showFromDirs(parentDirs);
       // Pull a year out of the show name: "Doctor Who 2005"
       let year = null;
-      const ym = show.match(/^(.*\S)\s+((?:19|20)\d{2})$/);
+      const ym = show.match(/^(.*\S)\s+\(?((?:19|20)\d{2})\)?$/);
       if (ym) { show = ym[1]; year = +ym[2]; }
-      return { type: 'tv', title: show, year, season, episode, episodeEnd: m[4] ? +m[4] : null };
+      if (!show || show === 'Unknown Show') show = showFromDirs(parentDirs);
+      const end = m[4] || m[5];
+      return { type: 'tv', title: show, year, season, episode, episodeEnd: end && +end > episode ? +end : null };
     }
   }
   // "Show/Season 2/05 - Title.mkv" or "Show/Season 2/Episode 5.mkv"
@@ -118,7 +162,7 @@ function parseEpisode(fileName, parentDirs = []) {
       return { type: 'tv', title: showFromDirs(parentDirs), year: null, season, episode: +em[1], episodeEnd: null };
     }
   }
-  return null;
+  return parseAbsolute(name, parentDirs, siblings);
 }
 
 function showFromDirs(parentDirs) {
@@ -143,7 +187,7 @@ function parseFile(filePath, root, { siblings = 1 } = {}) {
   const fileName = parts.pop();
   const parentDirs = parts.reverse(); // nearest first
 
-  const ep = parseEpisode(fileName, parentDirs);
+  const ep = parseEpisode(fileName, parentDirs, { siblings });
   if (ep) return ep;
 
   // Movie: compare file name vs. its folder name, keep whichever looks better (has a year).

@@ -66,7 +66,7 @@ function continueList() {
       }
     }
   }
-  return out.sort((a, b) => b.at - a.at).slice(0, 12);
+  return out.filter(c => !(S.dismissed?.[c.it.id] >= c.at)).sort((a, b) => b.at - a.at).slice(0, 12);
 }
 
 /* Title as artwork (logo) when we have one, plain text otherwise */
@@ -133,6 +133,7 @@ function wideCardHtml(c, i) {
     <div class="shot">${shot ? `<img src="${img(shot)}" alt="" loading="lazy">` : `<div class="thumb-fallback" style="--h:${hueOf(it.title)};position:absolute;inset:0"></div>`}
       <div class="over"><span class="pbtn">${icon('play')}</span><div><b>${esc(m.title || it.title)}</b><small>${esc(sub)}</small></div></div>
       ${c.frac ? `<span class="progress"><i style="transform:scaleX(${c.frac})"></i></span>` : ''}
+      <span class="dismiss" data-dismiss="${esc(it.id)}" role="button" tabindex="0" aria-label="Remove ${esc(m.title || it.title)} from Continue watching" title="Remove from Continue watching">${icon('x')}</span>
     </div>
   </button>`;
 }
@@ -453,6 +454,8 @@ function bindCommon(root) {
 
 // One delegated click handler for the whole app
 document.addEventListener('click', e => {
+  const dm = e.target.closest('[data-dismiss]');
+  if (dm) { e.preventDefault(); e.stopPropagation(); return dismissContinue(dm.dataset.dismiss, dm.closest('.wide-card')); }
   const fb = e.target.closest('[data-flag]');
   if (fb) { e.preventDefault(); e.stopPropagation(); return openFlagMenu(fb.dataset.flag, fb); }
   const fl = e.target.closest('[data-flagf]');
@@ -908,6 +911,29 @@ function openSettings(tab = 'general') {
   };
 }
 
+/* ---------- Continue watching: remove ---------- */
+async function dismissContinue(id, card) {
+  S.dismissed = await api.dismissContinue(id);
+  const it = byId(id);
+  if (card) {
+    card.style.transition = 'opacity 200ms, transform 200ms'; card.style.opacity = '0'; card.style.transform = 'scale(.94)';
+    await new Promise(r => setTimeout(r, 200));
+  }
+  const y = window.scrollY; render(); window.scrollTo(0, y);
+  toastAction(`Removed ${it ? (it.meta?.title || it.title) : 'title'} from Continue watching`, 'Undo', async () => {
+    S.dismissed = await api.dismissContinue(id, true);
+    const y2 = window.scrollY; render(); window.scrollTo(0, y2);
+  });
+}
+// A toast with one button (e.g. Undo)
+function toastAction(msg, label, fn) {
+  const box = $('#toasts');
+  const t = html(`<div class="toast act" role="status"><span>${esc(msg)}</span><button class="btn small ghost" type="button">${esc(label)}</button></div>`);
+  t.querySelector('button').onclick = () => { t.remove(); fn(); };
+  box.append(t);
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, 6000);
+}
+
 /* ---------- Flags ---------- */
 function flagChips(pool, f) {
   const n = pool.filter(i => i.flag?.level).length;
@@ -1069,7 +1095,7 @@ function applyState(st) {
   window.__players = st.players;
   document.body.classList.toggle('reduce-motion', !!st.settings?.reduceMotion);
   document.body.classList.toggle('no-hero-auto', st.settings?.heroAutoplay === false);
-  Object.assign(S, { allItems: st.items, progress: st.progress, settings: st.settings, builtIn: st.builtIn || [], scanReport: st.scanReport || null, players: st.players, folders: st.folders, online: st.online });
+  Object.assign(S, { allItems: st.items, progress: st.progress, settings: st.settings, builtIn: st.builtIn || [], scanReport: st.scanReport || null, dismissed: st.dismissed || {}, players: st.players, folders: st.folders, online: st.online });
   splitItems();
   render();
 }
