@@ -1047,3 +1047,43 @@ html { scroll-behavior: auto; }
 .opt-hint { padding: 6px 12px 10px; color: var(--text-3); font-size: 13px; }
 .page.discover { padding-left: 0; padding-right: 0; }
 .page.discover .page-head, .page.discover .inline-empty, .page.discover .banner { margin-left: var(--pad-x); margin-right: var(--pad-x); }
+
+/* ---------- Screensaver ---------- */
+.saver { position: fixed; inset: 0; z-index: 200; background: #000; cursor: none; animation: fade 900ms var(--ease-out) both; }
+.saver.out { animation: fadeOut 400ms var(--ease-out) both; }
+@keyframes fadeOut { to { opacity: 0; } }
+.sv-stage, .sv-slide { position: absolute; inset: 0; overflow: hidden; }
+.sv-slide { opacity: 0; transition: opacity 2200ms ease; }
+.sv-slide.on { opacity: 1; }
+.sv-slide img { width: 100%; height: 100%; object-fit: cover; will-change: transform; animation: kb0 14s linear both; }
+.sv-slide.k1 img { animation-name: kb1; } .sv-slide.k2 img { animation-name: kb2; } .sv-slide.k3 img { animation-name: kb3; }
+@keyframes kb0 { from { transform: scale(1.02) translate(0, 0); } to { transform: scale(1.14) translate(-2%, -1%); } }
+@keyframes kb1 { from { transform: scale(1.14) translate(2%, 1%); } to { transform: scale(1.03) translate(0, 0); } }
+@keyframes kb2 { from { transform: scale(1.04) translate(1.5%, -1%); } to { transform: scale(1.15) translate(-1%, 1%); } }
+@keyframes kb3 { from { transform: scale(1.12) translate(-2%, 0); } to { transform: scale(1.02) translate(1%, -1%); } }
+.saver::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, oklch(0 0 0 / .7), transparent 45%), linear-gradient(to bottom, oklch(0 0 0 / .35), transparent 25%); pointer-events: none; }
+.sv-clock { position: absolute; top: 36px; right: 48px; z-index: 2; font: 600 44px/1 var(--font-display); color: oklch(1 0 0 / .9); letter-spacing: -0.02em; }
+.sv-info { position: absolute; left: 64px; bottom: 72px; z-index: 2; display: grid; gap: 12px; max-width: 60vw; }
+.sv-info.in { animation: rise 1200ms var(--ease-out) both; }
+.sv-info h2 { font: 700 56px/1.05 var(--font-display); letter-spacing: -0.02em; }
+.sv-info .sv-logo { max-width: min(460px, 50vw); max-height: 130px; object-fit: contain; object-position: left bottom; filter: drop-shadow(0 4px 24px oklch(0 0 0 / .6)); }
+.sv-info p { color: oklch(1 0 0 / .75); font-size: 18px; }
+.sv-hint { position: absolute; right: 48px; bottom: 36px; z-index: 2; color: oklch(1 0 0 / .4); font-size: 13px; }
+
+/* ---------- What should I watch? ---------- */
+.modal.pick-modal { width: min(720px, 100%); }
+.picker { display: grid; gap: 22px; }
+.picker .group.compact h3 { font-size: 13px; }
+.chip-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-wrap .chip { display: inline-flex; align-items: center; gap: 7px; }
+.chip-wrap .chip .ic { width: 15px; height: 15px; }
+.pick-result { display: grid; gap: 12px; }
+.pr-art { position: relative; aspect-ratio: 16/7.5; border-radius: 18px; overflow: hidden; background: var(--surface-2); }
+.pr-art img { width: 100%; height: 100%; object-fit: cover; }
+.pr-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, oklch(0 0 0 / .75), transparent 60%); }
+.pr-title { position: absolute; left: 20px; bottom: 16px; right: 20px; z-index: 1; }
+.pr-title h2 { font: 700 34px/1.05 var(--font-display); }
+.pr-title .title-logo { max-height: 80px; max-width: 60%; }
+.pr-why { color: var(--text-2); font-weight: 500; }
+.pr-ov { color: var(--text-3); font-size: 14.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pr-actions { display: flex; gap: 10px; flex-wrap: wrap; }

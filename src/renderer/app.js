@@ -546,6 +546,7 @@ document.addEventListener('click', e => {
   if (t.dataset.open) return openDetail(t.dataset.open);
   if (t.dataset.goto) return go(t.dataset.goto);
   if (t.dataset.genre) { S.lib[S.view].genre = t.dataset.genre; return render(); }
+  if (t.dataset.act === 'pick') { e.preventDefault(); return openPicker(); }
   if (t.dataset.act === 'hidden') { e.preventDefault(); return toggleHiddenTab(); }
   if (t.dataset.act === 'lock') { S.hiddenUnlocked = false; S.lib.movies.hidden = false; render(); return toast('Hidden titles locked'); }
   if (t.classList.contains('card')) return openDetail(t.dataset.id);
@@ -941,6 +942,9 @@ function openSettings(tab = 'general') {
         </section>
         <section class="group"><h3>Look and feel</h3>
           ${tog('sReduce', s.reduceMotion, 'Reduce motion', 'Turns off parallax, zooms and slide animations')}
+          <label class="field"><span>Screensaver</span><select class="input" id="sSaver">
+            ${[[0, 'Off'], [2, 'After 2 minutes'], [5, 'After 5 minutes'], [10, 'After 10 minutes'], [20, 'After 20 minutes']].map(([v, l]) => `<option value="${v}" ${+(s.screensaverMinutes ?? 5) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+            <small>Slow full-screen backdrops from your library when Showtrove is left idle. <a data-link="saver">Preview now</a></small></label>
           <label class="field"><span>Language for titles and plots</span><select class="input" id="sMetaLang">
             ${[['en-US', 'English'], ['si-LK', 'Sinhala'], ['ta-IN', 'Tamil'], ['hi-IN', 'Hindi'], ['ja-JP', 'Japanese'], ['ko-KR', 'Korean'], ['zh-CN', 'Chinese'], ['fr-FR', 'French'], ['es-ES', 'Spanish'], ['de-DE', 'German']]
               .map(([v, l]) => `<option value="${v}" ${sel(v, s.metadataLanguage)}>${l}</option>`).join('')}</select>
@@ -1030,7 +1034,7 @@ function openSettings(tab = 'general') {
     const el = $('#' + id, m);
     if (el && !s[k] && S.builtIn?.includes(k)) { el.placeholder = 'Built in ✓  (leave empty, or paste your own key)'; el.classList.add('built-in'); }
   }
-  $$('[data-link]', m).forEach(a => a.onclick = () => api.openExternal(a.dataset.link));
+  $$('[data-link]', m).forEach(a => a.onclick = () => { if (a.dataset.link === 'saver') { closeModal(); return setTimeout(startSaver, 250); } api.openExternal(a.dataset.link); });
   $$('[data-rm]', m).forEach(b => b.onclick = async () => {
     if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Click again to remove'; return; }
     applyState(await api.removeFolder(b.dataset.rm)); openSettings('library'); toast('Folder removed. Your files are untouched.');
@@ -1053,7 +1057,7 @@ function openSettings(tab = 'general') {
     if (tm && !/^[A-Za-z0-9._-]{20,}$/.test(tm)) { showTab('advanced'); const f = $('#sTmdb'); f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake'); toast('That TMDB key looks incomplete. Paste the whole key.'); return; }
     try { localStorage.setItem('cv-subsize', $('#sSubSize').value); } catch { /* ignore */ }
     const st = await api.saveSettings({
-      autoHideAdult: $('#sAutoHide').checked, startView: $('#sStart').value, heroAutoplay: $('#sHeroAuto').checked, heroSpeed: +$('#sHeroSpeed').value,
+      autoHideAdult: $('#sAutoHide').checked, startView: $('#sStart').value, screensaverMinutes: +$('#sSaver').value, heroAutoplay: $('#sHeroAuto').checked, heroSpeed: +$('#sHeroSpeed').value,
       reduceMotion: $('#sReduce').checked, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked,
       tmdbKey: tm, omdbKey: $('#sOmdb').value.trim(), fanartKey: $('#sFanart').value.trim(), subdlKey: $('#sSubdl').value.trim(),
       opensubtitlesKey: $('#sOsKey').value.trim(), opensubtitlesUser: $('#sOsUser').value.trim(), opensubtitlesPass: $('#sOsPass').value,
@@ -1062,6 +1066,152 @@ function openSettings(tab = 'general') {
     });
     applyState(st); closeModal(); toast('Settings saved', 'ok');
   };
+}
+
+/* ---------- Screensaver: slow backdrops from your library when idle ---------- */
+let saverT = 0, saverOn = false, saverSlideT = 0, saverClockT = 0, saverIdx = 0, saverList = [], saverStartXY = null;
+function saverMinutes() { return +(S.settings?.screensaverMinutes ?? 5); }
+function armSaver() {
+  clearTimeout(saverT);
+  const m = saverMinutes();
+  if (!m || saverOn) return;
+  saverT = setTimeout(() => { if (!Player.isOpen() && $('#modalLayer').hidden && !document.hidden) startSaver(); else armSaver(); }, m * 60000);
+}
+function startSaver() {
+  saverList = shuffle(S.items.filter(i => i.meta?.backdrop)).slice(0, 40);
+  if (!saverList.length) return;
+  saverOn = true; saverIdx = 0; saverStartXY = null;
+  stopHero();
+  const el = $('#saver');
+  el.innerHTML = `<div class="sv-stage"></div><div class="sv-clock num" id="svClock"></div><div class="sv-info" id="svInfo"></div><div class="sv-hint">Press Enter to open · any key to go back</div>`;
+  el.hidden = false; el.classList.remove('out');
+  const tickClock = () => { const c = $('#svClock'); if (c) c.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+  tickClock(); saverClockT = setInterval(tickClock, 15000);
+  saverSlide();
+}
+function saverSlide() {
+  if (!saverOn) return;
+  const it = saverList[saverIdx % saverList.length]; saverIdx++;
+  const stage = $('#saver .sv-stage'); if (!stage) return;
+  const dir = saverIdx % 4;
+  const slide = html(`<div class="sv-slide k${dir}"><img src="${img(it.meta.backdrop)}" alt="" decoding="async"></div>`);
+  stage.append(slide);
+  requestAnimationFrame(() => slide.classList.add('on'));
+  [...stage.children].slice(0, -2).forEach(n => n.remove());
+  const m = it.meta;
+  $('#svInfo').innerHTML = `${m.logo ? `<img class="sv-logo" src="${img(m.logo)}" alt="${esc(m.title)}">` : `<h2>${esc(m.title || it.title)}</h2>`}<p>${[m.year || it.year, (m.genres || []).slice(0, 2).join(', ')].filter(Boolean).map(esc).join(' · ')}</p>`;
+  $('#svInfo').dataset.id = it.id;
+  $('#svInfo').classList.remove('in'); void $('#svInfo').offsetWidth; $('#svInfo').classList.add('in');
+  saverSlideT = setTimeout(saverSlide, 12000);
+}
+function stopSaver(openId) {
+  if (!saverOn) return;
+  saverOn = false; clearTimeout(saverSlideT); clearInterval(saverClockT);
+  const el = $('#saver'); el.classList.add('out');
+  setTimeout(() => { el.hidden = true; el.innerHTML = ''; }, 400);
+  if (S.view === 'home') startHero();
+  if (openId) openDetail(openId);
+  armSaver();
+}
+function shuffle(a) { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; }
+['pointerdown', 'wheel', 'touchstart'].forEach(ev => addEventListener(ev, () => { if (saverOn) stopSaver(); else armSaver(); }, { passive: true, capture: true }));
+addEventListener('mousemove', e => {
+  if (!saverOn) return armSaver();
+  if (!saverStartXY) { saverStartXY = [e.clientX, e.clientY]; return; }
+  if (Math.hypot(e.clientX - saverStartXY[0], e.clientY - saverStartXY[1]) > 12) stopSaver();
+}, { passive: true });
+addEventListener('keydown', e => {
+  if (!saverOn) return armSaver();
+  e.preventDefault(); e.stopPropagation();
+  stopSaver(e.key === 'Enter' ? $('#svInfo')?.dataset.id : null);
+}, true);
+window.startSaver = startSaver;
+
+/* ---------- What should I watch? ---------- */
+const MOODS = [
+  ['any', 'Surprise me', []],
+  ['funny', 'Funny', ['Comedy']],
+  ['feelgood', 'Feel-good', ['Family', 'Animation', 'Music', 'Romance', 'Comedy']],
+  ['thrilling', 'Edge of my seat', ['Thriller', 'Crime', 'Mystery']],
+  ['action', 'Action', ['Action', 'Adventure', 'Action & Adventure', 'War', 'War & Politics']],
+  ['mind', 'Mind-bending', ['Science Fiction', 'Sci-Fi & Fantasy', 'Mystery', 'Fantasy']],
+  ['scary', 'Scary', ['Horror']],
+  ['romantic', 'Romantic', ['Romance']],
+  ['deep', 'Something deep', ['Drama', 'History', 'Documentary']],
+  ['animated', 'Animated', ['Animation']]
+];
+const pickState = { mood: 'any', type: 'either', time: 'any', unwatched: true, good: false, shown: new Set() };
+function runtimeOf(it) { return it.meta?.runtime || 0; }
+function pickCandidates() {
+  const ps = pickState;
+  const want = new Set(MOODS.find(m => m[0] === ps.mood)?.[2] || []);
+  return S.items.filter(it => {
+    if (ps.type !== 'either' && it.type !== ps.type) return false;
+    if (want.size && !(it.meta?.genres || []).some(g => want.has(g))) return false;
+    if (ps.unwatched && (it.type === 'movie' ? watchedAll(it) : sortedEps(it).every(e => isDone(e.path)))) return false;
+    if (ps.good && (ratingValue(it) || 0) < 7) return false;
+    const rt = runtimeOf(it);
+    if (ps.time === 'short' && it.type === 'movie' && rt && rt > 100) return false;
+    if (ps.time === 'short' && it.type === 'tv' && rt && rt > 35) return false;
+    if (ps.time === 'medium' && it.type === 'movie' && rt && rt > 140) return false;
+    return true;
+  });
+}
+function weightedPick(list) {
+  const fresh = list.filter(i => !pickState.shown.has(i.id));
+  const pool = fresh.length ? fresh : list;
+  if (fresh.length === 0) pickState.shown.clear();
+  const w = pool.map(i => 1 + Math.max(0, (ratingValue(i) || 6) - 5) ** 1.6 + (i.flag?.level === 'high' ? 4 : i.flag?.level ? 2 : 0) + (isNew(i) ? 1.5 : 0) + (i.meta?.poster ? 1 : 0));
+  let r = Math.random() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < pool.length; i++) { r -= w[i]; if (r <= 0) return pool[i]; }
+  return pool[pool.length - 1];
+}
+function openPicker(result = null) {
+  const ps = pickState;
+  const chips = (key, opts) => opts.map(([v, l]) => `<button class="chip" data-pk="${key}" data-v="${v}" aria-pressed="${ps[key] === v}">${l}</button>`).join('');
+  const n = pickCandidates().length;
+  const res = result ? (() => {
+    const m = result.meta || {};
+    const why = [m.genres?.slice(0, 2).join(' & '), result.type === 'movie' ? (m.runtime ? fmtRuntime(m.runtime) : '') : `${Object.keys(result.episodes || {}).length} episodes`, ratingValue(result) ? `rated ${ratingValue(result)}` : '', ps.unwatched ? "you haven't seen it" : ''].filter(Boolean);
+    return `<div class="pick-result">
+      <div class="pr-art">${m.backdrop ? `<img src="${img(m.backdrop)}" alt="">` : `<div class="thumb-fallback" style="--h:${hueOf(result.title)};position:absolute;inset:0"></div>`}
+        <div class="pr-title">${m.logo ? `<img class="title-logo" src="${img(m.logo)}" alt="${esc(m.title)}">` : `<h2>${esc(m.title || result.title)}</h2>`}</div></div>
+      <p class="pr-why">${esc(why.join(' · '))}</p>
+      ${m.overview ? `<p class="pr-ov">${esc(m.overview)}</p>` : ''}
+      <div class="pr-actions"><button class="btn primary" data-pr="play">${icon('play')}${esc(playLabel(result))}</button><button class="btn ghost" data-pr="info">${icon('info')}More info</button><button class="btn quiet" data-pr="again">${icon('dice')}Pick another</button></div>
+    </div>`;
+  })() : '';
+  const m = openModal(`<div class="modal-head"><h2>What should I watch?</h2><button class="icon-btn" data-close aria-label="Close">${icon('x')}</button></div>
+    <div class="modal-body picker">
+      ${res}
+      <section class="group ${result ? 'compact' : ''}"><h3>I'm in the mood for</h3><div class="chip-wrap">${chips('mood', MOODS.map(([v, l]) => [v, l]))}</div></section>
+      <section class="group ${result ? 'compact' : ''}"><h3>Watch</h3><div class="chip-wrap">${chips('type', [['either', 'Anything'], ['movie', 'A movie'], ['tv', 'A show']])}</div></section>
+      <section class="group ${result ? 'compact' : ''}"><h3>Time</h3><div class="chip-wrap">${chips('time', [['any', "I've got all night"], ['medium', 'Under 2h 20m'], ['short', 'Something short']])}</div></section>
+      <div class="chip-wrap">
+        <button class="chip" data-pt="unwatched" aria-pressed="${ps.unwatched}">${icon('eye')}Not watched yet</button>
+        <button class="chip" data-pt="good" aria-pressed="${ps.good}">${icon('star')}Rated 7+</button>
+      </div>
+    </div>
+    <div class="modal-foot"><span class="hint-s" id="pkN">${n ? `${n} title${n > 1 ? 's' : ''} match` : 'Nothing matches. Loosen a filter.'}</span><button class="btn primary" id="pkGo" ${n ? '' : 'disabled'}>${icon('dice')}${result ? 'Pick again' : 'Pick for me'}</button></div>`);
+  m.classList.add('pick-modal');
+  $$('[data-close]', m).forEach(b => b.onclick = closeModal);
+  const refresh = () => openPicker(result && pickCandidates().some(i => i.id === result.id) ? result : null);
+  $$('[data-pk]', m).forEach(b => b.onclick = () => { ps[b.dataset.pk] = b.dataset.v; refresh(); });
+  $$('[data-pt]', m).forEach(b => b.onclick = () => { ps[b.dataset.pt] = !ps[b.dataset.pt]; refresh(); });
+  const go = () => {
+    const list = pickCandidates(); if (!list.length) return;
+    const it = weightedPick(list); ps.shown.add(it.id);
+    openPicker(it);
+    const card = $('.pick-result'); card?.animate([{ opacity: 0, transform: 'translateY(14px) scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.22,1,.36,1)' });
+  };
+  $('#pkGo', m).onclick = go;
+  $$('[data-pr]', m).forEach(b => b.onclick = () => {
+    if (b.dataset.pr === 'again') return go();
+    closeModal();
+    if (b.dataset.pr === 'info') return openDetail(result.id);
+    const ep = result.type === 'tv' ? nextEpisode(result) : null;
+    startPlay(result.id, ep?.season, ep?.episode, b);
+  });
 }
 
 /* ---------- Continue watching: remove ---------- */
@@ -1324,5 +1474,6 @@ $('#updPill')?.addEventListener('click', () => { if ($('#updPill').dataset.state
   if (['movies', 'tv'].includes(st0.settings?.startView)) S.view = S.lastView = st0.settings.startView;
   applyState(st0);
   requestAnimationFrame(updateSwitch);
+  armSaver();
   document.fonts.ready.then(updateSwitch);
 })();

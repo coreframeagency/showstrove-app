@@ -41,6 +41,11 @@ function registerProtocol() {
         const file = path.join(store.imagesDir, path.basename(arg));
         return new Response(fs.createReadStream(file), { headers: { 'Content-Type': MIME[path.extname(file)] || 'image/jpeg', 'Cache-Control': 'max-age=31536000', 'Access-Control-Allow-Origin': '*' } });
       }
+      if (kind === 'emb') {
+        // subtitle track built into the video file (MKV/MP4)
+        const vtt = await tx.extractSub(dec(arg), +u.searchParams.get('s') || 0, path.join(app.getPath('userData'), 'subcache'));
+        return new Response(vtt, { headers: { 'Content-Type': 'text/vtt; charset=utf-8' } });
+      }
       if (kind === 'sub') {
         return new Response(await subs.loadAsVtt(dec(arg)), { headers: { 'Content-Type': 'text/vtt; charset=utf-8' } });
       }
@@ -143,9 +148,13 @@ ipcMain.handle('play', async (_e, { id, season, episode, playerId, skipSubs }) =
   const settings = store.settings;
 
   let found = { subs: await subs.findLocalSubs(t.file), downloaded: null };
-  if (settings.autoSubtitles && !skipSubs && !found.subs.length && (settings.opensubtitlesKey || settings.subdlKey) && net.isOnline()) {
+  // Subtitles already inside the file count: no need to download when one is in a language you want
+  const emb = await builtInSubs(t.file);
+  const wantLangs = (settings.subtitleLanguages || 'en').split(',').map(s => s.trim().toLowerCase().slice(0, 2));
+  const embGood = emb.some(s => !s.forced && (wantLangs.includes(s.lang) || !s.lang));
+  if (settings.autoSubtitles && !skipSubs && !found.subs.length && !embGood && (settings.opensubtitlesKey || settings.subdlKey) && net.isOnline()) {
     send('toast', 'Looking for subtitles…');
-    try { found = await subs.ensureSubtitles(t.file, t.ctx, settings); }
+    try { found = await subs.ensureSubtitles(t.file, t.ctx, settings, await subOpts(t.file)); }
     catch (e) { send('toast', e.message); }
     if (found.downloaded) send('toast', 'Subtitles downloaded ✓');
   }
@@ -158,7 +167,11 @@ ipcMain.handle('play', async (_e, { id, season, episode, playerId, skipSubs }) =
   if (playerId === 'builtin') {
     return {
       mode: 'builtin', file: t.file, src: `cv://media/${enc(t.file)}`, title: t.label, start, next: t.next,
-      subs: found.subs.map(s => ({ label: s.label, lang: s.lang, url: `cv://sub/${enc(s.path)}` }))
+      subs: (() => {
+        const files = found.subs.map(s => ({ label: s.label, lang: s.lang, url: `cv://sub/${enc(s.path)}` }));
+        const embSorted = [...emb].sort((a, b) => (a.forced - b.forced) || ((wantLangs.indexOf(a.lang) + 1 || 99) - (wantLangs.indexOf(b.lang) + 1 || 99)));
+        return files.length ? [...files, ...embSorted] : [...embSorted, ...files];
+      })()
     };
   }
   await launch(playerId, t.file, { sub: found.subs[0]?.path, start }, settings);
@@ -178,11 +191,23 @@ ipcMain.handle('probe', async (_e, file) => {
 });
 ipcMain.handle('stop-convert', () => tx.stopAll());
 
+// Text subtitle tracks inside the video file (SRT/ASS in MKV, mov_text in MP4). Picture subs (PGS/VobSub) can't be drawn here.
+async function builtInSubs(file) {
+  const info = await tx.probe(file).catch(() => null);
+  return (info?.subtitles || []).filter(s => s.text).map(s => ({
+    label: [tx.langName(s.lang) || s.title || `Track ${s.index + 1}`, s.forced ? 'forced' : '', 'in file'].filter(Boolean).join(' · '),
+    lang: (s.lang || '').slice(0, 2), url: `cv://emb/${enc(file)}?s=${s.index}`, builtIn: true, forced: s.forced
+  }));
+}
+const subTried = file => (store.data.subTried ||= {})[file] ||= [];
+const subOpts = async file => ({ duration: (await tx.probe(file).catch(() => null))?.duration || 0, tried: subTried(file), onTried: id => { subTried(file).push(id); store.save(); } });
+
 ipcMain.handle('find-subtitles', async (_e, { id, season, episode }) => {
   const item = store.data.items[id];
   const t = resolveTarget(item, season, episode);
-  const r = await subs.ensureSubtitles(t.file, t.ctx, store.settings, { force: true });
-  return r.subs.map(s => ({ label: s.label, lang: s.lang, url: `cv://sub/${enc(s.path)}` }));
+  const r = await subs.ensureSubtitles(t.file, t.ctx, store.settings, { force: true, ...(await subOpts(t.file)) });
+  const emb = await builtInSubs(t.file);
+  return [...r.subs.map(s => ({ label: s.label, lang: s.lang, url: `cv://sub/${enc(s.path)}` })), ...emb];
 });
 
 ipcMain.handle('add-subtitle-file', async (_e, { file }) => {

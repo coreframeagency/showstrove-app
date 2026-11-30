@@ -145,7 +145,7 @@ const Player = (() => {
       const before = subs.length;
       subs = found; curSub = Math.max(0, found.length - 1);
       loadSubs();
-      osd(found.length > before ? 'Subtitles downloaded ✓' : 'No new subtitles found');
+      osd(found.length > before ? 'New subtitles downloaded ✓' : 'No other matching subtitles found. Try Delay to fix timing.', 3000);
     } catch (e) { osd(String(e.message || e).replace(/^.*?Error: /, '')); }
   }
   async function loadFile() {
@@ -167,7 +167,7 @@ const Player = (() => {
     openMenu('subs', `<h4>Subtitles</h4>
       <button class="opt ${curSub < 0 ? 'sel' : ''}" data-s="-1">${icon('check')}Off</button>
       ${subs.map((s, i) => `<button class="opt ${i === curSub ? 'sel' : ''}" data-s="${i}">${icon('check')}<span>${esc(s.label)}</span></button>`).join('')}
-      <button class="opt" data-a="online">${icon('search')}Find subtitles online</button>
+      <button class="opt" data-a="online">${icon('search')}${subs.some(s => /downloaded/i.test(s.label)) ? 'Wrong or out of sync? Try another download' : 'Find subtitles online'}</button>
       <button class="opt" data-a="file">${icon('folder')}Load from file…</button>
       <h4>Sync and size</h4>
       <div class="stepper"><span>Delay</span><div><button data-d="-0.5" aria-label="Earlier">−</button><output class="num">${subOffset > 0 ? '+' : ''}${subOffset.toFixed(1)}s</output><button data-d="0.5" aria-label="Later">+</button></div></div>

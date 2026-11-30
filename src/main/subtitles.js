@@ -150,6 +150,11 @@ async function osSearch(settings, { hash, imdbId, parentImdbId, season, episode,
   if (!r.ok) throw new Error(`OpenSubtitles search failed (${r.status})`);
   const j = await r.json();
   return (j.data || []).map(d => ({
+    featureImdb: d.attributes.feature_details?.imdb_id || null,
+    parentImdb: d.attributes.feature_details?.parent_imdb_id || null,
+    fSeason: d.attributes.feature_details?.season_number ?? null,
+    fEpisode: d.attributes.feature_details?.episode_number ?? null,
+    fps: d.attributes.fps || null,
     fileId: d.attributes.files?.[0]?.file_id,
     fileName: d.attributes.files?.[0]?.file_name || d.attributes.release,
     release: d.attributes.release,
@@ -277,6 +282,49 @@ async function saveNextTo(videoPath, buf, lang, ext = '.srt') {
   return target;
 }
 
+// Words that describe the exact release ("bluray", "x265", "rarbg"…): a subtitle made for the same release is in sync
+const relTokens = s => new Set(String(s || '').toLowerCase().replace(/\.[a-z0-9]{2,4}$/, '').split(/[^a-z0-9]+/).filter(t => t.length > 1));
+function releaseScore(sub, videoPath) {
+  const a = relTokens(path.parse(videoPath).name), b = relTokens(sub.release + ' ' + sub.fileName);
+  let n = 0; for (const t of b) if (a.has(t)) n++;
+  return n;
+}
+// Drop results that belong to a different movie / episode than the one playing
+function sameFeature(r, ctx) {
+  const num = x => (x == null ? null : +String(x).replace(/\D/g, ''));
+  if (ctx.parentImdbId && ctx.season != null) {
+    if (r.fSeason != null && +r.fSeason !== +ctx.season) return false;
+    if (r.fEpisode != null && +r.fEpisode !== +ctx.episode) return false;
+    if (r.parentImdb && num(r.parentImdb) !== num(ctx.parentImdbId)) return false;
+    return true;
+  }
+  if (ctx.imdbId && r.featureImdb && num(r.featureImdb) !== num(ctx.imdbId)) return false;
+  return true;
+}
+function rankCandidates(results, langOrder, videoPath) {
+  const rank = l => { const i = langOrder.indexOf((l || '').toLowerCase()); return i === -1 ? 99 : i; };
+  return [...results].sort((a, b) =>
+    rank(a.lang) - rank(b.lang) ||
+    (b.hashMatch - a.hashMatch) ||
+    (releaseScore(b, videoPath) - releaseScore(a, videoPath)) ||
+    (a.machine - b.machine) ||
+    (a.hearingImpaired - b.hearingImpaired) ||
+    (b.downloads - a.downloads));
+}
+// Does this subtitle fit a video of this length? (wrong movie / wrong cut / wrong episode fail this)
+function fitsVideo(text, duration) {
+  if (!duration) return true;
+  const times = [...String(text).matchAll(/(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})/g)];
+  if (times.length < 5) return false;
+  const sec = (h, m, s) => +h * 3600 + +m * 60 + +s;
+  const first = sec(times[0][1], times[0][2], times[0][3]);
+  const last = sec(times[times.length - 1][5], times[times.length - 1][6], times[times.length - 1][7]);
+  if (last > duration + 90) return false;          // runs past the end: made for a longer cut
+  if (last < duration * 0.5) return false;         // stops halfway: wrong file
+  if (first > duration * 0.4) return false;
+  return true;
+}
+
 function pickBest(results, langOrder) {
   const rank = l => { const i = langOrder.indexOf((l || '').toLowerCase()); return i === -1 ? 99 : i; };
   return [...results].sort((a, b) =>
@@ -291,7 +339,7 @@ function pickBest(results, langOrder) {
  * Make sure a video has subtitles. Returns list of local subs (after downloading if needed).
  * ctx: { imdbId, parentImdbId, season, episode, title, year }
  */
-async function ensureSubtitles(videoPath, ctx, settings, { force = false } = {}) {
+async function ensureSubtitles(videoPath, ctx, settings, { force = false, duration = 0, tried = [], onTried } = {}) {
   let local = await findLocalSubs(videoPath);
   if ((local.length && !force) || (!settings.opensubtitlesKey && !settings.subdlKey)) return { subs: local, downloaded: null };
   const langs = (settings.subtitleLanguages || 'en').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -303,13 +351,18 @@ async function ensureSubtitles(videoPath, ctx, settings, { force = false } = {})
     try {
       const hash = await osHash(videoPath).catch(() => null);
       let results = [];
-      if (hash) results = await osSearch(settings, { hash, languages }).catch(() => []);
-      if (!results.length) results = await osSearch(settings, { ...ctx, languages }).catch(() => []);
+      // Search by the exact title (IMDb id) together with the file fingerprint; then by fingerprint; then by name
+      if (ctx.imdbId || ctx.parentImdbId) results = await osSearch(settings, { ...ctx, hash, languages }).catch(() => []);
+      if (!results.length && hash) results = (await osSearch(settings, { hash, languages }).catch(() => [])).filter(r => r.hashMatch);
       if (!results.length && ctx.title) results = await osSearch(settings, { query: ctx.title + (ctx.year ? ` ${ctx.year}` : ''), languages }).catch(() => []);
-      if (results.length) {
-        const best = pickBest(results, langs);
-        saved = await osDownload(settings, best.fileId, videoPath, best.lang);
-        lang = best.lang;
+      results = results.filter(r => sameFeature(r, ctx) && !tried.includes(String(r.fileId)));
+      // Try the two best; keep the first one that actually fits this video's length
+      for (const cand of rankCandidates(results, langs, videoPath).slice(0, 2)) {
+        const p = await osDownload(settings, cand.fileId, videoPath, cand.lang);
+        onTried?.(String(cand.fileId));
+        const text = await fsp.readFile(p, 'utf8').catch(() => '');
+        if (fitsVideo(text, duration)) { saved = p; lang = cand.lang; break; }
+        await fsp.unlink(p).catch(() => {});
       }
     } catch (e) { lastErr = e; }
   }
@@ -325,4 +378,4 @@ async function ensureSubtitles(videoPath, ctx, settings, { force = false } = {})
   return { subs: local, downloaded: saved };
 }
 
-module.exports = { unzipEntries, pickZipEntry, subdlFetch, findLocalSubs, loadAsVtt, srtToVtt, assToVtt, osHash, osSearch, osDownload, ensureSubtitles, LANG_NAMES };
+module.exports = { unzipEntries, pickZipEntry, subdlFetch, findLocalSubs, loadAsVtt, srtToVtt, assToVtt, osHash, osSearch, osDownload, ensureSubtitles, LANG_NAMES, fitsVideo, releaseScore };
