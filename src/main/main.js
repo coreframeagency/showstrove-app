@@ -440,6 +440,8 @@ app.whenReady().then(async () => {
 /* ---------- Auto-update from GitHub Releases ---------- */
 function setupUpdates() {
   if (!app.isPackaged) return;
+  // Microsoft Store version: the Store installs updates itself
+  if (process.windowsStore) { ipcMain.handle('install-update', () => {}); ipcMain.handle('check-updates', () => null); return; }
   let autoUpdater;
   try { ({ autoUpdater } = require('electron-updater')); } catch { return; }
   autoUpdater.autoDownload = true;

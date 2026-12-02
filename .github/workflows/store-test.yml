@@ -1,0 +1,21 @@
+name: Store package test
+on: workflow_dispatch
+jobs:
+  appx:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: npm ci
+      - name: Build Microsoft Store package (placeholder identity)
+        shell: bash
+        run: >
+          npx electron-builder --win appx --x64 --publish never
+          -c.appx.identityName="12345Test.Showtrove"
+          -c.appx.publisher="CN=00000000-0000-0000-0000-000000000000"
+          -c.appx.publisherDisplayName="Test"
+          -c.appx.applicationId=Showtrove -c.appx.displayName=Showtrove
+          -c.appx.backgroundColor="#0d0e12" -c.appx.languages=en-US
+      - run: ls -la dist
+        shell: bash
