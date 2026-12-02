@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, shell, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, shell, net, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Readable } = require('stream');
@@ -266,7 +266,8 @@ ipcMain.handle('remote-start', () => remote.start());
 ipcMain.handle('remote-stop', () => remote.stop());
 ipcMain.handle('remote-code', () => remote.newCode());
 ipcMain.handle('remote-qr', async () => { const i = remote.info(); return i.url ? require('qrcode').toDataURL(i.url, { margin: 1, width: 360, color: { dark: '#0b0d12', light: '#ffffff' } }) : null; });
-ipcMain.on('remote-state', (_e, np) => remote.setNowPlaying(np));
+let nowPlaying = null;
+ipcMain.on('remote-state', (_e, np) => { nowPlaying = np; remote.setNowPlaying(np); });
 // Offline AI: audiobook transcripts and subtitles made from the audio
 let sttInst = null;
 const stt = () => (sttInst ||= require('./transcribe').createTranscriber({
@@ -423,6 +424,46 @@ ipcMain.handle('show-in-folder', (_e, file) => shell.showItemInFolder(file));
 ipcMain.handle('toggle-fullscreen', () => { win.setFullScreen(!win.isFullScreen()); return win.isFullScreen(); });
 ipcMain.handle('set-fullscreen', (_e, v) => { win.setFullScreen(!!v); });
 
+// Pop-out player: the window shrinks into a small video that floats over your other apps
+let compact = null; // where the window was before, to put it back
+function setCompact(on) {
+  if (!win || win.isDestroyed()) return false;
+  if (on && !compact) {
+    if (win.isFullScreen()) win.setFullScreen(false);
+    compact = { bounds: win.getNormalBounds?.() || win.getBounds(), max: win.isMaximized() };
+    if (win.isMinimized()) win.restore();
+    if (win.isMaximized()) win.unmaximize();
+    const saved = store.data.popout;
+    const wa = screen.getDisplayMatching(saved || win.getBounds()).workArea;
+    const w = Math.round(Math.min(saved?.width || 480, wa.width * 0.6)), h = Math.round(w * 9 / 16);
+    const x = saved ? Math.min(Math.max(saved.x, wa.x), wa.x + wa.width - w) : wa.x + wa.width - w - 24;
+    const y = saved ? Math.min(Math.max(saved.y, wa.y), wa.y + wa.height - h) : wa.y + wa.height - h - 24;
+    win.setMinimumSize(256, 144);
+    win.setBounds({ x, y, width: w, height: h });
+    win.setAspectRatio(16 / 9);
+    win.setAlwaysOnTop(true, 'floating');
+    win.setVisibleOnAllWorkspaces?.(true);
+    win.setMaximizable(false);
+    if (process.platform === 'win32') { try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: '#00000000', height: 1 }); } catch { /* older Windows */ } }
+    send('compact', true);
+  } else if (!on && compact) {
+    try { store.data.popout = win.getBounds(); store.save(); } catch { /* fine */ }
+    win.setAlwaysOnTop(false);
+    win.setVisibleOnAllWorkspaces?.(false);
+    win.setAspectRatio(0);
+    win.setMaximizable(true);
+    win.setMinimumSize(640, 480);
+    if (process.platform === 'win32') { try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: '#ffffff', height: 40 }); } catch { /* older Windows */ } }
+    win.setBounds(compact.bounds);
+    if (compact.max) win.maximize();
+    compact = null;
+    send('compact', false);
+    win.focus();
+  }
+  return !!compact;
+}
+ipcMain.handle('set-compact', (_e, on) => setCompact(!!on));
+
 // ---------- App ----------
 function createWindow() {
   win = new BrowserWindow({
@@ -446,6 +487,11 @@ function createWindow() {
   win.on('resize', fitZoom);
   win.webContents.on('did-finish-load', fitZoom);
   win.on('enter-full-screen', () => send('fullscreen', true));
+  // Minimising while a video plays pops it out instead, so you can keep watching over other apps
+  win.on('minimize', () => {
+    if (compact || store?.settings?.popOutOnMinimize === false) return;
+    if (nowPlaying?.kind === 'video' && !nowPlaying.paused) setImmediate(() => { win.restore(); setCompact(true); });
+  });
   win.on('leave-full-screen', () => send('fullscreen', false));
 }
 

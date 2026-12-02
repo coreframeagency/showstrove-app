@@ -79,5 +79,7 @@ contextBridge.exposeInMainWorld('api', {
   sttHas: (files) => ipcRenderer.invoke('stt-has', files),
   aiSub: (file) => ipcRenderer.invoke('ai-sub', file),
   onStt: on('stt'),
+  setCompact: (on) => ipcRenderer.invoke('set-compact', on),
+  onCompact: on('compact'),
   platform: process.platform
 });

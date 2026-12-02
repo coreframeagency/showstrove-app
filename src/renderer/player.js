@@ -48,11 +48,13 @@ const Player = (() => {
           ${d.next ? `<button class="icon-btn" id="plNext" aria-label="Next episode (N)" title="Next episode">${icon('next')}</button>` : ''}
           <button class="icon-btn" id="plSubs" aria-label="Subtitles (S)" title="Subtitles">${icon('cc')}</button>
           <button class="icon-btn" id="plAudio" aria-label="Audio and speed" title="Audio and speed">${icon('gauge')}</button>
+          <button class="icon-btn" id="plPop" aria-label="Pop out (O)" title="Pop out: keep watching in a small window over your other apps (O)">${icon('popout')}</button>
           <button class="icon-btn" id="plMini" aria-label="Mini player (P)" title="Keep watching while you browse (P)">${icon('pip')}</button>
           <button class="icon-btn" id="plFull" aria-label="Full screen (F)">${icon('full')}</button>
         </div>
       </div>
-      <div class="pl-mini-bar"><button class="icon-btn" id="plMiniPlay" aria-label="Play or pause">${icon('pause')}</button><span class="pl-mini-t">${esc(d.title)}</span><button class="icon-btn" id="plMiniBig" aria-label="Back to full player">${icon('expand')}</button><button class="icon-btn" id="plMiniX" aria-label="Close player">${icon('x')}</button></div>`;
+      <div class="pl-drag" title="Drag to move"><i></i></div>
+      <div class="pl-mini-bar"><button class="icon-btn pl-cmp" id="plMiniB10" aria-label="Back 10 seconds">${icon('back10')}</button><button class="icon-btn" id="plMiniPlay" aria-label="Play or pause">${icon('pause')}</button><button class="icon-btn pl-cmp" id="plMiniF10" aria-label="Forward 10 seconds">${icon('fwd10')}</button><span class="pl-mini-t">${esc(d.title)}</span><button class="icon-btn" id="plMiniBig" aria-label="Back to Showtrove" title="Back to Showtrove">${icon('expand')}</button><button class="icon-btn" id="plMiniX" aria-label="Close player">${icon('x')}</button><div class="pl-mini-prog"><i></i></div></div>`;
     L.hidden = false; L.classList.remove('mini');
     document.body.style.overflow = 'hidden';
     v = $('#pv');
@@ -345,7 +347,9 @@ const Player = (() => {
   }
   function keys(e) {
     if (!isOpen() || e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
-    if (L.classList.contains('mini')) return; // browsing: the app gets the keys
+    const compact = document.body.classList.contains('compact');
+    if (L.classList.contains('mini') && !compact) return; // browsing: the app gets the keys
+    if (compact && e.key === 'Escape') { e.preventDefault(); api.setCompact(false); return; }
     const k = e.key.toLowerCase();
     const map = {
       ' ': toggle, k: toggle, enter: () => api.toggleFullscreen(),
@@ -355,6 +359,7 @@ const Player = (() => {
       m: () => { v.muted = !v.muted; osd(v.muted ? 'Muted' : 'Sound on'); },
       f: () => api.toggleFullscreen(),
       p: () => setMini(true),
+      o: () => api.setCompact(true),
       s: () => { const n = curSub + 1 >= subs.length ? -1 : curSub + 1; selectSub(n); osd(n < 0 ? 'Subtitles off' : subs[n].label); },
       ',': () => shiftSubs(-0.1), '.': () => shiftSubs(0.1),
       '[': () => { v.playbackRate = Math.max(0.25, +(v.playbackRate - 0.1).toFixed(2)); osd(`Speed ${v.playbackRate}×`); },
@@ -462,11 +467,20 @@ const Player = (() => {
   }
   function bindMini() {
     $('#plMini').onclick = () => setMini(true);
-    $('#plMiniBig').onclick = e => { e.stopPropagation(); setMini(false); };
+    $('#plPop').onclick = () => api.setCompact(true);
+    $('#plMiniBig').onclick = e => { e.stopPropagation(); if (document.body.classList.contains('compact')) api.setCompact(false); else setMini(false); };
     $('#plMiniX').onclick = e => { e.stopPropagation(); close(); };
+    $('#plMiniB10').onclick = e => { e.stopPropagation(); skip(-10); };
+    $('#plMiniF10').onclick = e => { e.stopPropagation(); skip(10); };
+    v.addEventListener('timeupdate', () => { const p = $('.pl-mini-prog i'); if (p && D()) p.style.transform = `scaleX(${T() / D()})`; });
     $('#plMiniPlay').onclick = e => { e.stopPropagation(); v.paused ? v.play() : v.pause(); };
     v.addEventListener('dblclick', () => { if (L.classList.contains('mini')) setMini(false); });
-    v.addEventListener('click', e => { if (L.classList.contains('mini')) { e.stopImmediatePropagation(); setMini(false); } }, true);
+    v.addEventListener('click', e => {
+      if (!L.classList.contains('mini')) return;
+      e.stopImmediatePropagation();
+      if (document.body.classList.contains('compact')) toggle(); // floating window: click = play/pause
+      else setMini(false);
+    }, true);
   }
 
   /* ---------- Close ---------- */
@@ -481,12 +495,19 @@ const Player = (() => {
     if (hide) { L.hidden = true; L.innerHTML = ''; L.classList.remove('mini'); document.body.style.overflow = $('#detailLayer').hidden ? '' : 'hidden'; }
   }
   function close() {
+    if (document.body.classList.contains('compact')) api.setCompact(false);
     teardown(true);
     api.setFullscreen(false);
     window.dispatchEvent(new Event('cv-player-closed'));
   }
 
   const isMini = () => isOpen() && L.classList.contains('mini');
+  // Pop-out window on/off (from the button, the O key, or minimising while playing)
+  api.onCompact(on => {
+    document.body.classList.toggle('compact', on);
+    if (!isOpen()) { if (on) api.setCompact(false); return; }
+    if (on) setMini(true); else setMini(false);
+  });
   // For the phone remote
   function state() {
     if (!isOpen() || !v) return null;

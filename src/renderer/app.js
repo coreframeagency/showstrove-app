@@ -589,6 +589,7 @@ function go(view) {
   if (view !== 'search') { S.lastView = view; if (S.query) { S.query = ''; $('#searchInput').value = ''; } }
   S.view = view;
   updateSwitch();
+  try { fitTopbar(); } catch { /* not ready yet */ }
   window.scrollTo(0, 0);
   render(from >= 0 && to >= 0 ? Math.sign(to - from) : 0);
 }
@@ -1038,6 +1039,7 @@ function openSettings(tab = 'general') {
             ${pl.map(p => `<option value="${p.id}" ${sel(p.id, s.defaultPlayer)}>Always use ${esc(p.name)}</option>`).join('')}
           </select></label>
           ${tog('sAutoNext', s.autoNext, 'Play the next episode automatically', 'Starts after an 8-second countdown in the built-in player')}
+          ${tog('sPopMin', s.popOutOnMinimize !== false, 'Pop out when I minimise', 'Keep watching in a small window over your other apps. You can also press O, or the pop-out button in the player')}
         </section>
         <details class="more"><summary>Player locations</summary>
           <div class="group" style="margin-top:14px">
@@ -1178,7 +1180,7 @@ function openSettings(tab = 'general') {
     try { localStorage.setItem('cv-subsize', $('#sSubSize').value); } catch { /* ignore */ }
     const st = await api.saveSettings({
       autoHideAdult: $('#sAutoHide').checked, startView: $('#sStart').value, screensaverMinutes: +$('#sSaver').value, heroAutoplay: $('#sHeroAuto').checked, heroSpeed: +$('#sHeroSpeed').value,
-      reduceMotion: $('#sReduce').checked, spoilerShield: $('#sSpoil').checked, aiAutoSubs: $('#sAiAuto').checked, aiQuality: $('#sAiQ').value, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked,
+      reduceMotion: $('#sReduce').checked, spoilerShield: $('#sSpoil').checked, aiAutoSubs: $('#sAiAuto').checked, aiQuality: $('#sAiQ').value, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked, popOutOnMinimize: $('#sPopMin').checked,
       tmdbKey: tm, omdbKey: $('#sOmdb').value.trim(), fanartKey: $('#sFanart').value.trim(), subdlKey: $('#sSubdl').value.trim(),
       opensubtitlesKey: $('#sOsKey').value.trim(), opensubtitlesUser: $('#sOsUser').value.trim(), opensubtitlesPass: $('#sOsPass').value,
       subtitleLanguages: $('#sLangs').value.toLowerCase().replace(/[^a-z,-]/g, '') || 'en', autoSubtitles: $('#sAutoSub').checked,
@@ -1333,6 +1335,34 @@ function openPicker(result = null) {
     startPlay(result.id, ep?.season, ep?.episode, b);
   });
 }
+
+/* ---------- Top bar that always fits: tabs fold into a menu when the window is narrow ---------- */
+const VIEW_NAMES = { home: 'Home', movies: 'Movies', tv: 'TV shows', music: 'Music', books: 'Books', discover: 'Discover', search: 'Search' };
+function fitTopbar() {
+  const bar = $('.topbar'); if (!bar) return;
+  const b = document.body;
+  b.classList.remove('nav-compact', 'nav-tight');
+  // too wide = spills past the edge, or the middle part runs into the buttons on the right
+  const over = () => {
+    if (bar.scrollWidth > bar.clientWidth + 1) return true;
+    const mid = b.classList.contains('nav-compact') ? $('#viewMenu') : $('.topbar .switch');
+    const acts = $('.top-actions'), brand = $('.brand');
+    if (!mid || !acts) return false;
+    const m = mid.getBoundingClientRect(), r = acts.getBoundingClientRect(), l = brand?.getBoundingClientRect();
+    return m.right > r.left - 10 || (l && m.left < l.right + 10) || acts.scrollWidth > acts.clientWidth + 1;
+  };
+  $('#viewMenu').hidden = true;
+  if (over()) { b.classList.add('nav-compact'); $('#viewMenu').hidden = false; }
+  if (over()) b.classList.add('nav-tight');
+  $('#viewMenuLabel').textContent = VIEW_NAMES[S.view] || 'Home';
+}
+new ResizeObserver(() => fitTopbar()).observe(document.documentElement);
+$('#viewMenu').onclick = e => {
+  const el = popover(e.currentTarget, ['home', 'movies', 'tv', 'music', 'books', 'discover'].map(v => `<button class="pm-item" data-go="${v}" aria-current="${S.view === v}"><span><b>${VIEW_NAMES[v]}</b></span>${S.view === v ? icon('check') : ''}</button>`).join(''), 'view-pop');
+  const r = e.currentTarget.getBoundingClientRect();
+  el.style.right = 'auto'; el.style.left = `${Math.max(12, r.left)}px`;
+  $$('[data-go]', el).forEach(x => x.onclick = () => { el.remove(); go(x.dataset.go); fitTopbar(); });
+};
 
 /* ---------- Profiles ---------- */
 const HUES = [35, 0, 330, 280, 220, 190, 150, 95];
