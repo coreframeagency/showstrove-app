@@ -14,9 +14,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest
-          $asset = $rel.assets | Where-Object { $_.name -eq 'whisper-bin-x64.zip' } | Select-Object -First 1
-          if (-not $asset) { throw "whisper-bin-x64.zip not found in $($rel.tag_name)" }
+          # Plain CPU build for 64-bit Windows: newest release that has one
+          $rels = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=10"
+          $rel = $null; $asset = $null
+          foreach ($r in $rels) {
+            Write-Host "$($r.tag_name): $(($r.assets | ForEach-Object name) -join ', ')"
+            $a = $r.assets | Where-Object { $_.name -match '\.zip$' -and $_.name -match 'x64' -and $_.name -match 'bin' -and $_.name -notmatch 'cuda|cublas|vulkan|blas|sycl|arm|metal|xcframework|openvino|hip' } | Select-Object -First 1
+            if ($a) { $rel = $r; $asset = $a; break }
+          }
+          if (-not $asset) { throw 'No Windows x64 CPU build found in recent whisper.cpp releases' }
+          Write-Host "Using $($asset.name) from $($rel.tag_name)"
           Write-Host "whisper.cpp $($rel.tag_name)"
           Invoke-WebRequest $asset.browser_download_url -OutFile whisper.zip
           Expand-Archive whisper.zip -DestinationPath whisper-x
