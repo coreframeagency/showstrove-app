@@ -246,6 +246,34 @@ ipcMain.handle('save-progress', (_e, { file, pos, dur }) => {
 // ---------- Library ----------
 ipcMain.handle('get-state', () => stateForUi());
 // Profiles, storage, tidy files
+// Phone remote + watch on other devices (local Wi-Fi only, off until turned on)
+const remote = require('./remote').createRemote({
+  get store() { return store; }, tx, subs, getState: () => stateForUi(),
+  sendCmd: c => send('remote-cmd', c),
+  onChange: () => send('remote-info', remote.info())
+});
+ipcMain.handle('remote-info', () => remote.info());
+ipcMain.handle('remote-start', () => remote.start());
+ipcMain.handle('remote-stop', () => remote.stop());
+ipcMain.handle('remote-code', () => remote.newCode());
+ipcMain.handle('remote-qr', async () => { const i = remote.info(); return i.url ? require('qrcode').toDataURL(i.url, { margin: 1, width: 360, color: { dark: '#0b0d12', light: '#ffffff' } }) : null; });
+ipcMain.on('remote-state', (_e, np) => remote.setNowPlaying(np));
+// Switch from Plex: copy what you've watched
+const plex = require('./plex');
+let plexServers = [];
+ipcMain.handle('plex-login', async () => {
+  const { id, url } = await plex.startLogin(store);
+  shell.openExternal(url);
+  const token = await plex.waitLogin(store, id);
+  plexServers = await plex.servers(store, token);
+  return plexServers.map((s, i) => ({ i, name: s.name, owned: s.owned }));
+});
+ipcMain.handle('plex-import', async (_e, i) => {
+  const srv = plexServers[i]; if (!srv) throw new Error('Sign in with Plex again');
+  const r = await plex.importWatched(store, srv, p => send('plex-progress', p));
+  send('library', stateForUi());
+  return r;
+});
 // Music and audiobooks
 const audio = require('./audio');
 const scanAudioNow = () => audio.scanAudio(store, p => send('audio-progress', p)).then(st => { send('audio', st); return st; });
@@ -387,6 +415,7 @@ app.whenReady().then(async () => {
   feat.ensureProfiles(store);
   registerProtocol();
   setTimeout(() => scanAudioNow().catch(() => {}), 2500);
+  setTimeout(() => { try { remote.autoStart(); } catch { /* port busy */ } }, 3000);
   createWindow();
   restartWatchers();
   win.webContents.once('did-finish-load', () => rescan());

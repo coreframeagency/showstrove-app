@@ -95,22 +95,26 @@ function extractSub(file, index, cacheDir) {
 const LANGS = { eng: 'English', sin: 'Sinhala', tam: 'Tamil', hin: 'Hindi', jpn: 'Japanese', kor: 'Korean', chi: 'Chinese', zho: 'Chinese', spa: 'Spanish', fre: 'French', fra: 'French', ger: 'German', deu: 'German', ita: 'Italian', rus: 'Russian', por: 'Portuguese', ara: 'Arabic', tel: 'Telugu', mal: 'Malayalam', und: '' };
 const langName = c => (c && LANGS[c] !== undefined ? LANGS[c] : c || '');
 
-let current = null; // one conversion at a time: a new seek replaces the old stream
-function stream(file, { ss = 0, audio = 0, mode = 'audio' } = {}) {
+let current = null; // one conversion at a time per screen: a new seek replaces the old stream
+const slots = {};
+function stream(file, { ss = 0, audio = 0, mode = 'audio', slot = 'local', maxWidth = 1920 } = {}) {
   if (!ffmpegPath) throw new Error('Converter not available');
-  if (current) { try { current.kill('SIGKILL'); } catch { /* gone */ } }
+  if (slot === 'local' && current) { try { current.kill('SIGKILL'); } catch { /* gone */ } }
+  if (slot !== 'local' && slots[slot]) { try { slots[slot].kill('SIGKILL'); } catch { /* gone */ } }
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
   if (ss > 0) args.push('-ss', String(ss));
   args.push('-i', file, '-map', '0:v:0?', '-map', `0:a:${audio}?`, '-sn', '-dn');
-  if (mode === 'full') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-vf', "scale='min(1920,iw)':-2", '-g', '96');
+  if (mode === 'full') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-vf', `scale='min(${maxWidth},iw)':-2`, '-g', '96');
   else args.push('-c:v', 'copy');
   args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1');
   const proc = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   proc.stderr.on('data', d => console.log('[ffmpeg]', String(d).trim().slice(0, 300)));
-  current = proc;
-  proc.on('exit', () => { if (current === proc) current = null; });
-  return { body: Readable.toWeb(proc.stdout), kill: () => { try { proc.kill('SIGKILL'); } catch { /* gone */ } } };
+  if (slot === 'local') current = proc; else slots[slot] = proc;
+  proc.on('exit', () => { if (current === proc) current = null; if (slots[slot] === proc) delete slots[slot]; });
+  return { node: proc.stdout, get body() { return Readable.toWeb(proc.stdout); }, kill: () => { try { proc.kill('SIGKILL'); } catch { /* gone */ } } };
 }
 function stopAll() { if (current) { try { current.kill('SIGKILL'); } catch { /* gone */ } current = null; } }
 
-module.exports = { available, probe, stream, stopAll, extractSub, langName };
+function stopSlot(slot) { if (slots[slot]) { try { slots[slot].kill('SIGKILL'); } catch { /* gone */ } delete slots[slot]; } }
+
+module.exports = { available, probe, stream, stopAll, stopSlot, extractSub, langName };

@@ -60,5 +60,16 @@ contextBridge.exposeInMainWorld('api', {
   chapters: (file) => ipcRenderer.invoke('chapters', file),
   onAudio: on('audio'),
   onAudioProgress: on('audio-progress'),
+  remoteInfo: () => ipcRenderer.invoke('remote-info'),
+  remoteStart: () => ipcRenderer.invoke('remote-start'),
+  remoteStop: () => ipcRenderer.invoke('remote-stop'),
+  remoteCode: () => ipcRenderer.invoke('remote-code'),
+  remoteQr: () => ipcRenderer.invoke('remote-qr'),
+  remoteState: (np) => ipcRenderer.send('remote-state', np),
+  onRemoteCmd: on('remote-cmd'),
+  onRemoteInfo: on('remote-info'),
+  plexLogin: () => ipcRenderer.invoke('plex-login'),
+  plexImport: (i) => ipcRenderer.invoke('plex-import', i),
+  onPlexProgress: on('plex-progress'),
   platform: process.platform
 });

@@ -877,6 +877,29 @@ async function startPlay(id, season, episode, anchor, forceChoose = false) {
     if (r.mode === 'builtin') Player.open(r, { id, season, episode, item: it });
   } catch (e) { toast(cleanErr(e)); }
 }
+/* ---------- Phone remote: commands from the phone, now-playing back to it ---------- */
+async function playOnPc(id, season, episode) {
+  const it = byId(id); if (!it) return;
+  if (isOffline(it)) return toast(`Plug in ${driveName(it)} to watch this`);
+  if (it.type === 'tv' && season == null) { const ep = nextEpisode(it); season = ep?.season; episode = ep?.episode; }
+  try { const r = await api.play({ id, season, episode, playerId: 'builtin' }); Player.open(r, { id, season, episode, item: it }); api.setFullscreen(true); }
+  catch (e) { toast(cleanErr(e)); }
+}
+api.onRemoteCmd(c => {
+  if (c.cmd === 'play') return playOnPc(c.id, c.s ?? undefined, c.e ?? undefined);
+  if (c.cmd === 'playTracks') {
+    const list = (c.tracks || []).map(p => A.tracks.find(t => t.path === p)).filter(Boolean);
+    if (list.length) { if (Player.isOpen()) Player.close(); AP.playList(list, c.start || 0); }
+    return;
+  }
+  if (Player.isOpen()) return Player.remote(c);
+  AP.remote(c);
+});
+setInterval(() => {
+  const np = Player.isOpen() ? Player.state() : AP.state();
+  api.remoteState(np);
+}, 1000);
+
 const cleanErr = e => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 let popResolve = null;
@@ -952,7 +975,7 @@ function openSettings(tab = 'general') {
   const sel = (v, cur) => v === cur ? 'selected' : '';
   const tog = (id, on, label, hint = '') => `<label class="toggle"><span><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span><input type="checkbox" id="${id}" ${on ? 'checked' : ''}><i aria-hidden="true"></i></label>`;
   let subSize = 30; try { subSize = +(localStorage.getItem('cv-subsize') ?? 30); } catch { /* ignore */ }
-  const TABS = [['general', 'General'], ['library', 'Library'], ['playback', 'Playback'], ['subtitles', 'Subtitles'], ['advanced', 'Advanced']];
+  const TABS = [['general', 'General'], ['library', 'Library'], ['playback', 'Playback'], ['subtitles', 'Subtitles'], ['devices', 'Phone and devices'], ['advanced', 'Advanced']];
   const m = openModal(`
     <div class="modal-head"><h2>Settings</h2><button class="icon-btn" data-close aria-label="Close settings">${icon('x')}</button></div>
     <nav class="set-tabs" role="tablist">${TABS.map(([k, l]) => `<button class="chip" role="tab" data-tab="${k}" aria-pressed="${k === tab}">${l}</button>`).join('')}</nav>
@@ -993,6 +1016,9 @@ function openSettings(tab = 'general') {
         <section class="group"><h3>Music and audiobooks</h3><p class="hint">Folders with songs or audiobooks. Covers, artists and chapters are read from the files.</p>
           <div class="folder-list">${(A.folders || []).map(f => `<div class="folder">${icon(f.kind === 'books' ? 'book' : 'note')}<div class="f-info"><code title="${esc(f.path)}">${esc(f.path)}</code><small>${f.kind === 'books' ? 'Audiobooks' : 'Music'}${f.online ? '' : ' · <span class="warn">Not connected right now</span>'}</small></div><button class="btn quiet sm danger" data-arm="${esc(f.path)}">Remove</button></div>`).join('') || '<p class="hint">None yet.</p>'}</div>
           <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost sm" data-aadd="music">${icon('note')}Add music folder</button><button class="btn ghost sm" data-aadd="books">${icon('book')}Add audiobooks folder</button></div>
+        </section>
+        <section class="group"><h3>Coming from Plex?</h3><p class="hint">Copy what you've already watched in Plex, so finished movies show as watched and half-watched ones continue where you stopped.</p>
+          <div><button class="btn ghost sm" id="sPlex">${icon('import')}Import from Plex</button></div>
         </section>
         <section class="group"><h3>Hidden titles</h3><p class="hint">Hidden titles only show in Movies → Hidden, behind your PIN. They never appear on Home, in search or in rows.</p>
           ${tog('sAutoHide', s.autoHideAdult !== false, 'Hide adult videos automatically', 'Based on file and folder names like XXX, and TMDB\'s adult flag')}
@@ -1042,6 +1068,23 @@ function openSettings(tab = 'general') {
         </section>
       </div>
 
+      <div class="set-panel" data-panel="devices">
+        <section class="group"><h3>Phone and other devices</h3>
+          <p class="hint">Use your phone as a remote, and watch or listen to your library on any phone, tablet or laptop on your home Wi-Fi. Nothing leaves your home network.</p>
+          <label class="toggle"><span><b>Let my devices connect</b><small>Windows may ask to allow Showtrove on private networks. Click Allow.</small></span><input type="checkbox" id="sRemote"><i aria-hidden="true"></i></label>
+          <div class="remote-box" id="remoteBox" hidden>
+            <div class="qr" id="remoteQr"></div>
+            <div class="remote-steps">
+              <ol><li>Connect your phone to the same Wi-Fi as this PC</li><li>Open the camera and point it at the code</li><li>Tap the link. Add it to your home screen for one-tap access</li></ol>
+              <p class="hint-s">Or type this address in the phone's browser:</p>
+              <code class="remote-url" id="remoteUrl"></code>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px"><button class="btn ghost sm" id="remoteNew">${icon('refresh')}New code</button><span class="hint-s" id="remoteState"></span></div>
+              <small class="hint-s">A new code disconnects every phone that used the old one.</small>
+            </div>
+          </div>
+        </section>
+      </div>
+
       <div class="set-panel" data-panel="advanced">
         <section class="group"><h3>Your own API keys <em class="opt">· optional</em></h3>
           <p class="hint">${S.builtIn?.length ? 'Showtrove already includes these, so you can leave them empty. Paste your own key only if you want to use it instead.' : 'Free keys for posters, ratings and subtitles. Saved only on this PC.'}</p>
@@ -1083,6 +1126,21 @@ function openSettings(tab = 'general') {
   $('#sPin').onclick = async () => { const { set } = await api.pinStatus(); closeModal(); await pinFlow(set ? 'change' : 'create'); };
   $$('[data-fix]', m).forEach(b => b.onclick = () => { const it = byId(b.dataset.fix); closeModal(); if (it) openFixMatch(it); });
   $$('.skip-row [data-reveal]', m).forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); api.showInFolder(b.dataset.reveal); });
+  $('#sPlex').onclick = () => { closeModal(); setTimeout(openPlexImport, 200); };
+  // Phone and devices
+  const paintRemote = async (inf) => {
+    inf ||= await api.remoteInfo();
+    const box = $('#remoteBox', m); if (!box) return;
+    $('#sRemote', m).checked = inf.enabled;
+    box.hidden = !inf.running;
+    if (!inf.running) return;
+    $('#remoteUrl', m).textContent = inf.url || 'No Wi-Fi network found on this PC';
+    $('#remoteState', m).innerHTML = inf.phoneConnected ? `<span style="color:var(--ok)">● A device is connected</span>` : '';
+    const q = await api.remoteQr(); $('#remoteQr', m).innerHTML = q ? `<img src="${q}" alt="QR code to open Showtrove on your phone">` : '';
+  };
+  paintRemote();
+  $('#sRemote').onchange = async e => { await paintRemote(e.target.checked ? await api.remoteStart() : await api.remoteStop()); };
+  $('#remoteNew').onclick = async () => paintRemote(await api.remoteCode());
   $('#sRefreshAll').onclick = () => { api.refreshAll(); toast('Re-downloading details in the background'); };
   $('#sRescan').onclick = () => api.rescan();
   api.appVersion().then(v => { const e = $('#sVer'); if (e) e.textContent = `You have version ${v}.`; });
@@ -1401,6 +1459,37 @@ async function openTidy() {
     const r = await api.tidyApply(moves);
     applyState(r.state); closeModal();
     toastAction(`Tidied ${r.done} file${r.done === 1 ? '' : 's'}${r.failed.length ? ` · ${r.failed.length} skipped (open in another program?)` : ''}`, 'Undo', async () => { const u = await api.tidyUndo(); applyState(u.state); toast('Undone', 'ok'); });
+  };
+}
+
+/* ---------- Import from Plex ---------- */
+function openPlexImport() {
+  const m = openModal(`<div class="modal-head"><h2>Import from Plex</h2><button class="icon-btn" data-close aria-label="Close">${icon('x')}</button></div>
+    <div class="modal-body plex-flow" id="pxBody">
+      <div class="px-hero"><span class="px-logo">${icon('import')}</span><div><b>Bring your watch history over</b><p class="hint">Showtrove signs in to Plex in your browser, reads what you've watched and marks the same titles here. Your password never goes into Showtrove, and nothing in Plex is changed.</p></div></div>
+    </div>
+    <div class="modal-foot"><button class="btn quiet" data-close>Cancel</button><button class="btn primary" id="pxGo">Sign in with Plex</button></div>`);
+  $$('[data-close]', m).forEach(b => b.onclick = closeModal);
+  const body = $('#pxBody'), go2 = $('#pxGo');
+  go2.onclick = async () => {
+    go2.disabled = true; go2.textContent = 'Waiting for Plex…';
+    body.innerHTML = `<div class="st-loading"><span class="pl-spinner on" style="position:static"></span><p class="hint">Approve Showtrove in the browser window that just opened, then come back here.</p></div>`;
+    let servers;
+    try { servers = await api.plexLogin(); } catch (e) { body.innerHTML = `<p class="hint">${esc(cleanErr(e))}</p>`; go2.disabled = false; go2.textContent = 'Try again'; return; }
+    if (!servers.length) { body.innerHTML = '<p class="hint">No Plex servers found on this account.</p>'; go2.hidden = true; return; }
+    body.innerHTML = `<p class="hint">Pick the Plex server with your library:</p><div class="px-servers">${servers.map(s => `<button class="pm-item" data-srv="${s.i}">${icon('drive')}<span><b>${esc(s.name)}</b><small>${s.owned ? 'Your server' : 'Shared with you'}</small></span>${icon('right')}</button>`).join('')}</div>`;
+    go2.hidden = true;
+    $$('[data-srv]', body).forEach(b => b.onclick = async () => {
+      body.innerHTML = `<div class="st-loading"><span class="pl-spinner on" style="position:static"></span><p class="hint" id="pxStep">Reading your Plex library…</p></div>`;
+      const off = api.onPlexProgress(p => { const s = $('#pxStep'); if (s) s.textContent = p.step; });
+      try {
+        const r = await api.plexImport(+b.dataset.srv);
+        body.innerHTML = `<div class="empty-sm">${icon('check')}<b>Imported from ${esc(r.server)}</b>
+          <p class="hint">${r.movies} movie${r.movies === 1 ? '' : 's'} and ${r.episodes} episode${r.episodes === 1 ? '' : 's'} marked as watched${r.partial ? `, ${r.partial} ready to continue` : ''}.${r.unmatched ? ` ${r.unmatched} watched in Plex aren't in your Showtrove folders.` : ''}</p></div>`;
+        const f = $('.modal-foot', m); f.innerHTML = `<button class="btn primary" data-close>Done</button>`; $('[data-close]', f).onclick = closeModal;
+      } catch (e) { body.innerHTML = `<p class="hint">${esc(cleanErr(e))}</p>`; }
+      off?.();
+    });
   };
 }
 

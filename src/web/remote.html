@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0d0e12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png">
+<title>Showtrove</title>
+<style>
+:root { --bg: #0d0e12; --s1: #17191f; --s2: #20232b; --s3: #2a2e38; --t: #f2f3f6; --t2: #b9bdc8; --t3: #8a8f9c; --gold: #f3c968; --r: 18px; color-scheme: dark; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--t); font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, system-ui, sans-serif; overscroll-behavior: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.fill { fill: currentColor; stroke: none; }
+header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: calc(12px + env(safe-area-inset-top)) 18px 12px; background: linear-gradient(var(--bg) 70%, transparent); }
+header img { width: 30px; height: 30px; border-radius: 9px; }
+header b { font-size: 19px; letter-spacing: -.02em; }
+header small { margin-left: auto; color: var(--t3); font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+header small i { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 10px #4ade80; }
+header small.off i { background: #f87171; box-shadow: none; }
+main { padding: 0 16px calc(110px + env(safe-area-inset-bottom)); }
+.tab { display: none; animation: in .35s cubic-bezier(.22,1,.36,1) both; }
+.tab.on { display: block; }
+@keyframes in { from { opacity: 0; transform: translateY(10px); } }
+h1 { font-size: 30px; letter-spacing: -.03em; margin: 6px 2px 14px; }
+h3 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--t3); margin: 24px 2px 10px; }
+nav.bottom { position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 10; display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px; border-radius: 24px; background: rgba(28,30,37,.82); backdrop-filter: blur(24px) saturate(1.5); -webkit-backdrop-filter: blur(24px) saturate(1.5); box-shadow: 0 16px 40px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.07); }
+nav.bottom button { display: grid; justify-items: center; gap: 3px; padding: 8px 0 6px; border-radius: 18px; color: var(--t3); font-size: 11px; font-weight: 600; transition: color .2s, background .2s; }
+nav.bottom button[aria-selected="true"] { color: var(--t); background: rgba(255,255,255,.08); }
+/* remote */
+.np { position: relative; border-radius: 26px; overflow: hidden; background: var(--s1); min-height: 210px; display: grid; align-content: end; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+.np-bg { position: absolute; inset: 0; background-size: cover; background-position: center; transition: opacity .5s; }
+.np-bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent 10%, rgba(13,14,18,.92) 85%); }
+.np-info { position: relative; padding: 18px 20px 16px; }
+.np-info small { color: var(--gold); font-size: 11.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+.np-info h2 { margin: 4px 0 2px; font-size: 22px; letter-spacing: -.02em; line-height: 1.15; }
+.np-info p { margin: 0; color: var(--t2); font-size: 14px; }
+.np-idle { padding: 26px 22px; text-align: center; color: var(--t2); }
+.np-idle svg { width: 40px; height: 40px; color: var(--t3); margin-bottom: 10px; }
+.seek { display: grid; grid-template-columns: 52px 1fr 52px; align-items: center; gap: 10px; margin: 18px 2px 4px; font-size: 12.5px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.seek span:last-child { text-align: right; }
+input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; background: none; margin: 0; }
+input[type=range]::-webkit-slider-runnable-track { height: 5px; border-radius: 5px; background: linear-gradient(to right, var(--t) var(--p, 0%), rgba(255,255,255,.16) var(--p, 0%)); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6.5px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+.ctrls { display: flex; justify-content: center; align-items: center; gap: 22px; margin: 6px 0 10px; }
+.ctrls button { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; color: var(--t); transition: transform .12s, background .2s; }
+.ctrls button:active { transform: scale(.9); background: rgba(255,255,255,.08); }
+.ctrls button svg { width: 30px; height: 30px; }
+.ctrls .big { width: 84px; height: 84px; background: var(--t); color: var(--bg); box-shadow: 0 12px 30px rgba(0,0,0,.4); }
+.ctrls .big svg { width: 36px; height: 36px; }
+.row2 { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 20px; background: var(--s1); margin-top: 12px; }
+.row2 svg { color: var(--t2); }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; padding: 10px 14px; border-radius: 99px; background: var(--s1); font-size: 14px; font-weight: 600; }
+.chip svg { width: 18px; height: 18px; }
+.chip.on { background: var(--t); color: var(--bg); }
+/* library */
+.search { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 44px; border-radius: 14px; background: var(--s1); margin-bottom: 14px; }
+.search input { flex: 1; background: none; border: 0; color: var(--t); font: inherit; outline: none; }
+.search svg { color: var(--t3); width: 18px; height: 18px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 14px 10px; }
+.card { display: grid; gap: 6px; text-align: left; min-width: 0; }
+.poster { position: relative; aspect-ratio: 2/3; border-radius: 12px; overflow: hidden; background: var(--s2); box-shadow: 0 8px 20px rgba(0,0,0,.35); }
+.poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.poster .fb { position: absolute; inset: 0; display: grid; place-items: center; padding: 10px; text-align: center; font-weight: 700; font-size: 14px; background: linear-gradient(160deg, hsl(var(--h) 45% 32%), hsl(calc(var(--h) + 40) 40% 14%)); }
+.poster .pb { position: absolute; left: 6px; right: 6px; bottom: 6px; height: 3px; border-radius: 3px; background: rgba(255,255,255,.25); overflow: hidden; }
+.poster .pb i { display: block; height: 100%; background: var(--gold); }
+.card b { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid.sq { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.grid.sq .poster { aspect-ratio: 1; }
+.card small { color: var(--t3); font-size: 12px; margin-top: -4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* sheet */
+.sheet-wrap { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .3s; }
+.sheet-wrap.on { opacity: 1; pointer-events: auto; }
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; max-height: 92vh; overflow: auto; border-radius: 28px 28px 0 0; background: var(--s1); transform: translateY(105%); transition: transform .42s cubic-bezier(.22,1,.36,1); padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.sheet.on { transform: none; }
+.sh-art { position: relative; aspect-ratio: 16/9; background: var(--s2) center/cover; }
+.sh-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent 40%, var(--s1)); }
+.sh-art .logo { position: absolute; left: 20px; bottom: 10px; z-index: 1; max-width: 60%; max-height: 70px; object-fit: contain; object-position: left bottom; }
+.sh-close { position: absolute; top: 12px; right: 12px; z-index: 2; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgba(0,0,0,.5); backdrop-filter: blur(10px); }
+.sh-close svg { width: 18px; height: 18px; }
+.sh-body { padding: 4px 20px 0; }
+.sh-body h2 { margin: 8px 0 4px; font-size: 24px; letter-spacing: -.02em; line-height: 1.15; }
+.sh-body .meta { color: var(--t3); font-size: 13.5px; }
+.sh-body p.ov { color: var(--t2); font-size: 14.5px; line-height: 1.5; }
+.btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0 8px; }
+.btn { display: flex; align-items: center; justify-content: center; gap: 8px; height: 50px; border-radius: 16px; font-weight: 700; font-size: 15px; background: var(--s3); }
+.btn.pri { background: var(--t); color: var(--bg); }
+.btn svg { width: 20px; height: 20px; }
+.eps { display: grid; gap: 4px; margin-top: 6px; }
+.seasons { display: flex; gap: 8px; overflow-x: auto; margin: 10px -20px 6px; padding: 0 20px; scrollbar-width: none; }
+.ep { display: grid; grid-template-columns: 96px 1fr auto; gap: 12px; align-items: center; padding: 8px 0; text-align: left; }
+.ep .th { position: relative; aspect-ratio: 16/9; border-radius: 9px; overflow: hidden; background: var(--s2); }
+.ep .th img { width: 100%; height: 100%; object-fit: cover; }
+.ep b { display: block; font-size: 14px; font-weight: 600; }
+.ep small { color: var(--t3); font-size: 12.5px; }
+.ep .tv { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--s2); color: var(--t2); }
+.ep .tv svg { width: 18px; height: 18px; }
+.ep.done b { color: var(--t3); }
+.track { display: grid; grid-template-columns: 26px 1fr auto; gap: 12px; align-items: center; padding: 11px 2px; text-align: left; border-bottom: 1px solid rgba(255,255,255,.05); }
+.track span { color: var(--t3); font-size: 13px; text-align: center; }
+.track small { color: var(--t3); font-size: 12.5px; }
+/* phone player */
+.pp { position: fixed; inset: 0; z-index: 40; background: #000; display: none; }
+.pp.on { display: block; }
+.pp video { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; }
+.pp video::cue { font-size: 18px; background: rgba(0,0,0,.5); }
+.pp-ui { position: absolute; inset: 0; display: grid; grid-template-rows: auto 1fr auto; background: linear-gradient(rgba(0,0,0,.6), transparent 25%, transparent 65%, rgba(0,0,0,.75)); transition: opacity .3s; }
+.pp.idle .pp-ui { opacity: 0; }
+.pp-top { display: flex; align-items: center; gap: 12px; padding: calc(12px + env(safe-area-inset-top)) 14px 10px; }
+.pp-top b { font-size: 15px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-top button, .pp-bot button { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: rgba(255,255,255,.12); backdrop-filter: blur(10px); }
+.pp-mid { display: flex; align-items: center; justify-content: center; gap: 40px; }
+.pp-mid button { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: rgba(0,0,0,.35); }
+.pp-mid .big { width: 80px; height: 80px; background: rgba(255,255,255,.16); backdrop-filter: blur(12px); }
+.pp-mid svg { width: 30px; height: 30px; } .pp-mid .big svg { width: 38px; height: 38px; }
+.pp-bot { padding: 6px 16px calc(16px + env(safe-area-inset-bottom)); }
+.pp-bot .seek { margin: 0; color: rgba(255,255,255,.8); }
+.pp-bot .tools { display: flex; justify-content: flex-end; gap: 10px; }
+.spin { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px; border-radius: 50%; border: 3px solid rgba(255,255,255,.2); border-top-color: #fff; animation: sp 0.8s linear infinite; display: none; }
+.pp.loading .spin { display: block; }
+@keyframes sp { to { transform: rotate(360deg); } }
+/* audio bar on phone */
+.ab { position: fixed; left: 12px; right: 12px; bottom: calc(86px + env(safe-area-inset-bottom)); z-index: 9; display: none; grid-template-columns: 44px 1fr auto auto; gap: 12px; align-items: center; padding: 8px 10px 8px 8px; border-radius: 18px; background: rgba(40,42,50,.9); backdrop-filter: blur(20px); box-shadow: 0 12px 30px rgba(0,0,0,.4); }
+.ab.on { display: grid; }
+.ab img { width: 44px; height: 44px; border-radius: 9px; object-fit: cover; background: var(--s2); }
+.ab b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ab small { color: var(--t3); font-size: 12px; }
+.ab button { display: grid; place-items: center; width: 38px; height: 38px; }
+.toast { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); z-index: 60; transform: translate(-50%, -80px); padding: 10px 16px; border-radius: 14px; background: rgba(40,42,50,.95); font-size: 14px; font-weight: 600; transition: transform .35s cubic-bezier(.22,1,.36,1); box-shadow: 0 10px 30px rgba(0,0,0,.4); white-space: nowrap; }
+.toast.on { transform: translate(-50%, 0); }
+.empty { padding: 40px 10px; text-align: center; color: var(--t3); }
+</style>
+</head>
+<body>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="play" viewBox="0 0 24 24"><path class="fill" d="M8 5.5v13l11-6.5z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><rect class="fill" x="6.5" y="5" width="4" height="14" rx="1.2"/><rect class="fill" x="13.5" y="5" width="4" height="14" rx="1.2"/></symbol>
+  <symbol id="b10" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.5H8"/><text x="12" y="15.3" text-anchor="middle" font-size="7" font-weight="700" fill="currentColor" stroke="none" font-family="system-ui">10</text></symbol>
+  <symbol id="f10" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v3.5H16"/><text x="12" y="15.3" text-anchor="middle" font-size="7" font-weight="700" fill="currentColor" stroke="none" font-family="system-ui">10</text></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path class="fill" d="M6 5.5v13l9.5-6.5z"/><path d="M18 5.5v13"/></symbol>
+  <symbol id="prev" viewBox="0 0 24 24"><path class="fill" d="M18 5.5v13L8.5 12z"/><path d="M6 5.5v13"/></symbol>
+  <symbol id="vol" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+  <symbol id="remote" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="3"/><circle cx="12" cy="8" r="2"/><path d="M10 13h4M10 16h4"/></symbol>
+  <symbol id="film" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 4.5v15M16.5 4.5v15M3 9.5h4.5M3 14.5h4.5M16.5 9.5H21M16.5 14.5H21"/></symbol>
+  <symbol id="tv" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="13" rx="2.5"/><path d="M8.5 21h7M12 18v3"/></symbol>
+  <symbol id="note" viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="cc" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10.5 10.2a2.2 2.2 0 1 0 0 3.6M17 10.2a2.2 2.2 0 1 0 0 3.6"/></symbol>
+  <symbol id="full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect class="fill" x="6" y="6" width="12" height="12" rx="2"/></symbol>
+</svg>
+
+<header><img src="/icon.png" alt=""><b>showtrove</b><small id="conn"><i></i><span>Connected</span></small></header>
+<main>
+  <section class="tab on" id="t-remote">
+    <h1>Remote</h1>
+    <div class="np" id="np"></div>
+    <div id="npCtrls"></div>
+    <h3>Play on your PC</h3>
+    <div class="grid" id="recent"></div>
+  </section>
+  <section class="tab" id="t-movies"><h1>Movies</h1><label class="search"><svg><use href="#search"/></svg><input placeholder="Search movies" data-q="movies"></label><div class="grid" id="g-movies"></div></section>
+  <section class="tab" id="t-tv"><h1>TV shows</h1><label class="search"><svg><use href="#search"/></svg><input placeholder="Search shows" data-q="tv"></label><div class="grid" id="g-tv"></div></section>
+  <section class="tab" id="t-music"><h1>Music</h1><label class="search"><svg><use href="#search"/></svg><input placeholder="Search albums" data-q="music"></label><div class="grid sq" id="g-music"></div></section>
+</main>
+<nav class="bottom" id="nav">
+  <button data-tab="remote" aria-selected="true"><svg><use href="#remote"/></svg>Remote</button>
+  <button data-tab="movies"><svg><use href="#film"/></svg>Movies</button>
+  <button data-tab="tv"><svg><use href="#tv"/></svg>Shows</button>
+  <button data-tab="music"><svg><use href="#note"/></svg>Music</button>
+</nav>
+<div class="ab" id="ab"><img id="abArt" alt=""><div style="min-width:0"><b id="abT"></b><small id="abS"></small></div><button id="abPlay"><svg><use href="#pause"/></svg></button><button id="abX"><svg><use href="#x"/></svg></button></div>
+<div class="sheet-wrap" id="shw"></div><div class="sheet" id="sh"></div>
+<div class="pp" id="pp"><video id="pv" playsinline webkit-playsinline preload="auto"></video><div class="spin"></div>
+  <div class="pp-ui"><div class="pp-top"><button id="ppX" aria-label="Close"><svg><use href="#down"/></svg></button><b id="ppT"></b><button id="ppCc" aria-label="Subtitles"><svg><use href="#cc"/></svg></button></div>
+    <div class="pp-mid"><button id="ppB"><svg><use href="#b10"/></svg></button><button class="big" id="ppP"><svg><use href="#pause"/></svg></button><button id="ppF"><svg><use href="#f10"/></svg></button></div>
+    <div class="pp-bot"><div class="seek"><span id="ppC">0:00</span><input type="range" id="ppS" min="0" max="1000" value="0"><span id="ppD">0:00</span></div><div class="tools"><button id="ppFull" aria-label="Full screen"><svg><use href="#full"/></svg></button></div></div></div></div>
+<div class="toast" id="toast"></div>
+<audio id="au" preload="auto"></audio>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = n => `<svg><use href="#${n}"/></svg>`;
+const img = n => n ? `/img/${encodeURIComponent(n)}` : '';
+const t = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
+const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const L = { items: [], music: [], progress: {}, q: { movies: '', tv: '', music: '' } };
+let toastT;
+function toast(m) { const el = $('#toast'); el.textContent = m; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2200); }
+const api = (p, body) => fetch(p, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+const cmd = c => api('/api/cmd', c).catch(() => toast('Can\'t reach your PC'));
+
+/* ---------- tabs ---------- */
+$('#nav').onclick = e => { const b = e.target.closest('[data-tab]'); if (!b) return; document.querySelectorAll('#nav button').forEach(x => x.setAttribute('aria-selected', String(x === b))); document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.id === 't-' + b.dataset.tab)); scrollTo(0, 0); };
+document.querySelectorAll('[data-q]').forEach(i => i.oninput = () => { L.q[i.dataset.q] = i.value.toLowerCase(); paint(); });
+
+/* ---------- library ---------- */
+function frac(it) {
+  if (it.type !== 'movie') return 0;
+  return 0;
+}
+function card(it) {
+  return `<button class="card" data-open="${esc(it.id)}"><span class="poster">${it.poster ? `<img src="${img(it.poster)}" loading="lazy" alt="">` : `<span class="fb" style="--h:${hue(it.title)}">${esc(it.title)}</span>`}</span><b>${esc(it.title)}</b></button>`;
+}
+function albums() {
+  const m = new Map();
+  for (const tr of L.music) { const k = (tr.artist || '') + '|' + (tr.album || ''); const a = m.get(k) || { k, title: tr.album || 'Unknown album', artist: tr.artist || '', cover: tr.cover, tracks: [] }; a.tracks.push(tr); a.cover ||= tr.cover; m.set(k, a); }
+  return [...m.values()].map(a => (a.tracks.sort((x, y) => (x.disc || 1) - (y.disc || 1) || (x.track || 99) - (y.track || 99)), a)).sort((a, b) => a.title.localeCompare(b.title));
+}
+function paint() {
+  const f = (list, q) => q ? list.filter(i => i.title.toLowerCase().includes(q)) : list;
+  const movies = L.items.filter(i => i.type === 'movie').sort((a, b) => b.added - a.added);
+  const shows = L.items.filter(i => i.type === 'tv').sort((a, b) => b.added - a.added);
+  $('#g-movies').innerHTML = f(movies, L.q.movies).map(card).join('') || '<p class="empty">No movies</p>';
+  $('#g-tv').innerHTML = f(shows, L.q.tv).map(card).join('') || '<p class="empty">No shows</p>';
+  const al = albums();
+  $('#g-music').innerHTML = f(al, L.q.music).map((a, i) => `<button class="card" data-album="${i}"><span class="poster">${a.cover ? `<img src="${img(a.cover)}" loading="lazy" alt="">` : `<span class="fb" style="--h:${hue(a.title)}">♪</span>`}</span><b>${esc(a.title)}</b><small>${esc(a.artist)}</small></button>`).join('') || '<p class="empty">No music folders in Showtrove yet</p>';
+  L.albums = al;
+  $('#recent').innerHTML = [...L.items].sort((a, b) => b.added - a.added).slice(0, 12).map(card).join('');
+}
+async function load() { try { const d = await api('/api/library'); Object.assign(L, d); paint(); } catch { toast('Can\'t reach your PC'); } }
+document.addEventListener('click', e => {
+  const o = e.target.closest('[data-open]'); if (o) return openItem(o.dataset.open);
+  const a = e.target.closest('[data-album]'); if (a) return openAlbum(L.albums[+a.dataset.album]);
+});
+
+/* ---------- sheet ---------- */
+function sheet(html) { $('#sh').innerHTML = html; $('#sh').scrollTop = 0; $('#sh').classList.add('on'); $('#shw').classList.add('on'); }
+function closeSheet() { $('#sh').classList.remove('on'); $('#shw').classList.remove('on'); }
+$('#shw').onclick = closeSheet;
+function openItem(id) {
+  const it = L.items.find(i => i.id === id); if (!it) return;
+  const seasons = it.type === 'tv' ? [...new Set(it.episodes.map(e => e.s))] : [];
+  let cur = seasons[0];
+  const epHtml = s => it.episodes.filter(e => e.s === s).map(e => `<div class="ep"><button class="th" data-here="${e.s}x${e.e}">${e.still ? `<img src="${img(e.still)}" alt="" loading="lazy">` : ''}</button><button style="text-align:left" data-here="${e.s}x${e.e}"><b>${e.e}. ${esc(e.title || 'Episode ' + e.e)}</b><small>Tap to watch here</small></button><button class="tv" data-pc="${e.s}x${e.e}" aria-label="Play on PC">${ic('tv')}</button></div>`).join('');
+  sheet(`<div class="sh-art" style="background-image:url('${img(it.backdrop || it.poster)}')">${it.logo ? `<img class="logo" src="${img(it.logo)}" alt="">` : ''}<button class="sh-close" id="shX">${ic('x')}</button></div>
+    <div class="sh-body">${it.logo ? '' : `<h2>${esc(it.title)}</h2>`}<div class="meta">${[it.year, it.genres.slice(0, 2).join(', '), it.type === 'tv' ? `${it.episodes.length} episodes` : it.runtime ? `${Math.floor(it.runtime / 60)}h ${it.runtime % 60}m` : ''].filter(Boolean).map(esc).join(' · ')}</div>
+    ${it.type === 'movie' ? `<div class="btns"><button class="btn pri" data-here="">${ic('phone')}Watch here</button><button class="btn" data-pc="">${ic('tv')}Play on PC</button></div>` : `<div class="btns"><button class="btn pri" data-pc="">${ic('tv')}Continue on PC</button><button class="btn" data-here="${it.episodes[0].s}x${it.episodes[0].e}">${ic('phone')}Watch here</button></div>`}
+    <p class="ov">${esc(it.overview)}</p>
+    ${it.type === 'tv' ? `<div class="seasons">${seasons.map(s => `<button class="chip ${s === cur ? 'on' : ''}" data-season="${s}">${s ? 'Season ' + s : 'Specials'}</button>`).join('')}</div><div class="eps" id="eps">${epHtml(cur)}</div>` : ''}</div>`);
+  $('#shX').onclick = closeSheet;
+  $('#sh').onclick = e => {
+    const se = e.target.closest('[data-season]'); if (se) { cur = +se.dataset.season; $('#sh').querySelectorAll('[data-season]').forEach(b => b.classList.toggle('on', b === se)); $('#eps').innerHTML = epHtml(cur); return; }
+    const h = e.target.closest('[data-here]'); if (h) { const [s, ep] = h.dataset.here ? h.dataset.here.split('x').map(Number) : []; closeSheet(); return playHere(it, s, ep); }
+    const p = e.target.closest('[data-pc]'); if (p) { const [s, ep] = p.dataset.pc ? p.dataset.pc.split('x').map(Number) : []; cmd({ cmd: 'play', id: it.id, s, e: ep }); closeSheet(); toast('Playing on your PC'); $('#nav [data-tab=remote]').click(); }
+  };
+}
+function openAlbum(a) {
+  sheet(`<div class="sh-art" style="aspect-ratio:1.6;background-image:url('${img(a.cover)}')"><button class="sh-close" id="shX">${ic('x')}</button></div>
+    <div class="sh-body"><h2>${esc(a.title)}</h2><div class="meta">${esc(a.artist)} · ${a.tracks.length} songs</div>
+    <div class="btns"><button class="btn pri" data-ahere="0">${ic('phone')}Play here</button><button class="btn" data-apc="0">${ic('tv')}Play on PC</button></div>
+    ${a.tracks.map((tr, i) => `<button class="track" data-ahere="${i}"><span>${tr.track || i + 1}</span><b style="font-weight:500">${esc(tr.title)}</b><small>${t(tr.duration)}</small></button>`).join('')}</div>`);
+  $('#shX').onclick = closeSheet;
+  $('#sh').onclick = e => {
+    const h = e.target.closest('[data-ahere]'); if (h) { playAudio(a.tracks, +h.dataset.ahere); return; }
+    const p = e.target.closest('[data-apc]'); if (p) { cmd({ cmd: 'playTracks', tracks: a.tracks.map(x => x.id), start: 0 }); closeSheet(); toast('Playing on your PC'); $('#nav [data-tab=remote]').click(); }
+  };
+}
+
+/* ---------- watch here (phone player) ---------- */
+const V = $('#pv'), PP = $('#pp');
+let P = null, hideT;
+async function playHere(it, s, e) {
+  au.pause(); $('#ab').classList.remove('on');
+  let info;
+  try { info = await api(`/api/play-info?id=${encodeURIComponent(it.id)}&s=${s || ''}&e=${e || ''}`); } catch { return toast('That file isn\'t available right now'); }
+  if (info.error) return toast(info.error);
+  P = { it, s, e, info, offset: 0, sub: -1 };
+  $('#ppT').textContent = info.title + (info.sub ? ' · ' + info.sub : '');
+  PP.classList.add('on', 'loading');
+  [...V.querySelectorAll('track')].forEach(x => x.remove());
+  info.subs.forEach((sb, i) => { const tr = document.createElement('track'); tr.kind = 'subtitles'; tr.label = sb.label; tr.srclang = sb.lang || 'und'; tr.src = sb.url; V.append(tr); });
+  setSrc(info.start || 0);
+  if (info.subs.length) setTimeout(() => setSub(0), 400);
+  wake();
+}
+const base = () => `id=${encodeURIComponent(P.it.id)}&s=${P.s || ''}&e=${P.e || ''}`;
+function setSrc(at) {
+  PP.classList.add('loading');
+  if (P.info.mode === 'direct') { P.offset = 0; if (!V.src.includes('/media?')) V.src = `/media?${base()}`; V.currentTime = at; }
+  else { P.offset = at; V.src = `/tx?${base()}&m=${P.info.mode}&ss=${at.toFixed(1)}`; }
+  V.play().catch(() => {});
+}
+const T = () => (P?.offset || 0) + (V.currentTime || 0);
+const D = () => P?.info.mode === 'direct' ? (V.duration || P.info.duration) : (P?.info.duration || 0);
+function seek(to) { to = Math.max(0, Math.min(D() - 2, to)); if (P.info.mode === 'direct') V.currentTime = to; else setSrc(to); }
+V.addEventListener('playing', () => PP.classList.remove('loading'));
+V.addEventListener('waiting', () => PP.classList.add('loading'));
+V.addEventListener('play', () => $('#ppP use').setAttribute('href', '#pause'));
+V.addEventListener('pause', () => $('#ppP use').setAttribute('href', '#play'));
+let dragging = false, lastSave = 0;
+V.addEventListener('timeupdate', () => {
+  if (!P) return;
+  const d = D(), c = T();
+  $('#ppC').textContent = t(c); $('#ppD').textContent = t(d);
+  if (!dragging) { const r = $('#ppS'); r.value = d ? Math.round(c / d * 1000) : 0; r.style.setProperty('--p', r.value / 10 + '%'); }
+  if (Date.now() - lastSave > 10000 && d) { lastSave = Date.now(); api('/api/progress', { id: P.it.id, s: P.s, e: P.e, pos: c, dur: d }).catch(() => {}); }
+});
+V.addEventListener('error', () => {
+  if (!P) return;
+  if (P.info.mode === 'direct' && P.info.canConvert) { P.info.mode = 'full'; setSrc(T()); return; }
+  PP.classList.remove('loading'); toast('This video can\'t play on this device');
+});
+$('#ppS').addEventListener('input', e => { dragging = true; e.target.style.setProperty('--p', e.target.value / 10 + '%'); $('#ppC').textContent = t(e.target.value / 1000 * D()); });
+$('#ppS').addEventListener('change', e => { dragging = false; seek(e.target.value / 1000 * D()); });
+$('#ppP').onclick = () => V.paused ? V.play() : V.pause();
+$('#ppB').onclick = () => seek(T() - 10);
+$('#ppF').onclick = () => seek(T() + 10);
+$('#ppX').onclick = () => { if (P) api('/api/progress', { id: P.it.id, s: P.s, e: P.e, pos: T(), dur: D() }).catch(() => {}); V.pause(); V.removeAttribute('src'); V.load(); PP.classList.remove('on'); P = null; };
+$('#ppFull').onclick = () => { const el = PP; if (V.webkitEnterFullscreen && !el.requestFullscreen) return V.webkitEnterFullscreen(); (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape').catch(() => {}))); };
+function setSub(i) { P.sub = i; [...V.textTracks].forEach((tr, j) => { tr.mode = j === i ? 'showing' : 'disabled'; }); }
+$('#ppCc').onclick = () => { if (!P?.info.subs.length) return toast('No subtitles for this one'); const n = P.sub + 1 >= P.info.subs.length ? -1 : P.sub + 1; setSub(n); toast(n < 0 ? 'Subtitles off' : P.info.subs[n].label); };
+function wake() { PP.classList.remove('idle'); clearTimeout(hideT); hideT = setTimeout(() => { if (!V.paused) PP.classList.add('idle'); }, 3500); }
+PP.addEventListener('pointerdown', wake);
+
+/* ---------- music on the phone ---------- */
+const au = $('#au');
+let AQ = [], AI = 0;
+function playAudio(list, i) { AQ = list; AI = i; closeSheet(); au.src = `/track/${list[i].id}`; au.play().catch(() => {}); abPaint(); }
+function abPaint() { const tr = AQ[AI]; if (!tr) return; $('#ab').classList.add('on'); $('#abArt').src = img(tr.cover); $('#abT').textContent = tr.title; $('#abS').textContent = tr.artist || ''; $('#abPlay use').setAttribute('href', au.paused ? '#play' : '#pause');
+  if ('mediaSession' in navigator) { navigator.mediaSession.metadata = new MediaMetadata({ title: tr.title, artist: tr.artist || '', album: tr.album || '', artwork: tr.cover ? [{ src: img(tr.cover), sizes: '512x512' }] : [] }); navigator.mediaSession.setActionHandler('nexttrack', () => { if (AI + 1 < AQ.length) playAudio(AQ, AI + 1); }); navigator.mediaSession.setActionHandler('previoustrack', () => { if (AI > 0) playAudio(AQ, AI - 1); }); } }
+au.onended = () => { if (AI + 1 < AQ.length) playAudio(AQ, AI + 1); else abPaint(); };
+au.onplay = au.onpause = abPaint;
+$('#abPlay').onclick = () => au.paused ? au.play() : au.pause();
+$('#abX').onclick = () => { au.pause(); au.removeAttribute('src'); $('#ab').classList.remove('on'); };
+
+/* ---------- remote ---------- */
+let NP = null, volDrag = false, seekDrag = false, lastOk = Date.now();
+function paintRemote() {
+  const n = NP;
+  if (!n) {
+    $('#np').innerHTML = `<div class="np-idle">${ic('tv')}<div><b>Nothing playing on your PC</b></div><small>Pick something below, or open Movies to watch it here.</small></div>`;
+    $('#npCtrls').innerHTML = ''; return;
+  }
+  const label = n.kind === 'video' ? 'Now playing on PC' : n.kind === 'book' ? 'Listening on PC' : 'Playing on PC';
+  const bg = n.art ? `background-image:url('${img(n.art)}')` : `background:linear-gradient(135deg,hsl(${hue(n.title)} 40% 30%),#111)`;
+  const html = `<div class="np-bg" style="${bg}"></div><div class="np-info"><small>${label}</small><h2>${esc(n.title)}</h2>${n.sub ? `<p>${esc(n.sub)}</p>` : ''}</div>`;
+  if ($('#np').dataset.k !== n.title + n.art) { $('#np').innerHTML = html; $('#np').dataset.k = n.title + n.art; }
+  if (!$('#rSeek')) {
+    $('#npCtrls').innerHTML = `<div class="seek"><span id="rC"></span><input type="range" id="rSeek" min="0" max="1000"><span id="rD"></span></div>
+      <div class="ctrls"><button data-c="back">${ic('b10')}</button><button class="big" data-c="toggle" id="rPlay">${ic('pause')}</button><button data-c="fwd">${ic('f10')}</button></div>
+      <div class="row2">${ic('vol')}<input type="range" id="rVol" min="0" max="100"><button data-c="mute" style="color:var(--t3);font-size:13px;font-weight:600">Mute</button></div>
+      <div class="chips" id="rChips"></div>`;
+    $('#rSeek').oninput = e => { seekDrag = true; e.target.style.setProperty('--p', e.target.value / 10 + '%'); $('#rC').textContent = t(e.target.value / 1000 * NP.dur); };
+    $('#rSeek').onchange = e => { seekDrag = false; cmd({ cmd: 'seek', to: e.target.value / 1000 * NP.dur }); };
+    $('#rVol').oninput = e => { volDrag = true; e.target.style.setProperty('--p', e.target.value + '%'); cmd({ cmd: 'vol', v: e.target.value / 100 }); };
+    $('#rVol').onchange = () => { volDrag = false; };
+    $('#npCtrls').onclick = e => {
+      const b = e.target.closest('[data-c]'); if (!b) return;
+      navigator.vibrate?.(8);
+      const c = b.dataset.c;
+      if (c === 'back') cmd({ cmd: 'skip', by: NP.kind === 'book' ? -30 : -10 });
+      else if (c === 'fwd') cmd({ cmd: 'skip', by: NP.kind === 'book' ? 30 : 10 });
+      else if (c === 'sub') { const n2 = (NP.sub ?? -1) + 1 >= NP.subs.length ? -1 : (NP.sub ?? -1) + 1; cmd({ cmd: 'sub', i: n2 }); toast(n2 < 0 ? 'Subtitles off' : NP.subs[n2]); }
+      else cmd({ cmd: c });
+    };
+  }
+  $('#rPlay use').setAttribute('href', n.paused ? '#play' : '#pause');
+  $('#rC').textContent = t(n.pos); $('#rD').textContent = t(n.dur);
+  if (!seekDrag) { const r = $('#rSeek'); r.value = n.dur ? Math.round(n.pos / n.dur * 1000) : 0; r.style.setProperty('--p', r.value / 10 + '%'); }
+  if (!volDrag) { const r = $('#rVol'); r.value = Math.round((n.muted ? 0 : n.volume) * 100); r.style.setProperty('--p', r.value + '%'); }
+  const chips = [];
+  if (n.kind === 'video') { chips.push(`<button class="chip" data-c="full">${ic('full')}Full screen</button>`); if (n.subs?.length) chips.push(`<button class="chip ${n.sub >= 0 ? 'on' : ''}" data-c="sub">${ic('cc')}${n.sub >= 0 ? 'Subtitles on' : 'Subtitles'}</button>`); }
+  if (n.kind === 'music') chips.push(`<button class="chip" data-c="prev">${ic('prev')}Previous</button>`);
+  if (n.hasNext) chips.push(`<button class="chip" data-c="next">${ic('next')}${n.kind === 'video' ? 'Next episode' : 'Next'}</button>`);
+  chips.push(`<button class="chip" data-c="stop">${ic('stop')}Stop</button>`);
+  const ch = chips.join(''); if ($('#rChips').dataset.h !== ch) { $('#rChips').innerHTML = ch; $('#rChips').dataset.h = ch; }
+}
+async function poll() {
+  try { const s = await api('/api/state'); NP = s.playing; lastOk = Date.now(); $('#conn').classList.remove('off'); $('#conn span').textContent = 'Connected'; paintRemote(); }
+  catch { if (Date.now() - lastOk > 4000) { $('#conn').classList.add('off'); $('#conn span').textContent = 'Not connected'; } }
+  setTimeout(poll, document.hidden ? 4000 : 1000);
+}
+load(); poll(); paintRemote();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+</script>
+</body>
+</html>

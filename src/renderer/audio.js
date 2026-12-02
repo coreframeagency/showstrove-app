@@ -556,7 +556,24 @@ const AP = (() => {
   const origOpen = Player.open;
   Player.open = (...a) => { if (!el.paused) { el.pause(); } return origOpen(...a); };
 
-  return { playList, playBook, toggle: () => (el.paused ? el.play() : el.pause()), get current() { return cur(); }, get playing() { return !el.paused; }, stop };
+  function state() {
+    const t = cur(); if (!t) return null;
+    const ch = ctx.book ? currentChapter() : null;
+    return { kind: ctx.book ? 'book' : 'music', title: ctx.book ? ctx.title : t.title, sub: ctx.book ? (ch?.title || t.title) : [t.artist, t.album].filter(Boolean).join(' · '),
+      art: ctx.book ? ctx.cover : t.cover, pos: el.currentTime || 0, dur: el.duration || t.duration || 0, paused: el.paused, volume: el.volume, muted: el.muted, hasNext: !ctx.book && idx + 1 < queue.length };
+  }
+  function remote(c) {
+    if (!cur()) return;
+    if (c.cmd === 'toggle') el.paused ? el.play() : el.pause();
+    else if (c.cmd === 'skip') skip(+c.by || 10);
+    else if (c.cmd === 'seek') el.currentTime = +c.to || 0;
+    else if (c.cmd === 'vol') { el.volume = Math.max(0, Math.min(1, +c.v)); el.muted = false; bar(); }
+    else if (c.cmd === 'mute') { el.muted = !el.muted; bar(); }
+    else if (c.cmd === 'next') ctx.book ? skip(30) : next();
+    else if (c.cmd === 'prev') ctx.book ? skip(-30) : prev();
+    else if (c.cmd === 'stop') stop();
+  }
+  return { state, remote, playList, playBook, toggle: () => (el.paused ? el.play() : el.pause()), get current() { return cur(); }, get playing() { return !el.paused; }, stop };
 })();
 window.AP = AP;
 window.audioView = audioView;

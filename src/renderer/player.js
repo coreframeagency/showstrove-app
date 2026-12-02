@@ -445,5 +445,24 @@ const Player = (() => {
   }
 
   const isMini = () => isOpen() && L.classList.contains('mini');
-  return { open, close, isOpen, isMini, setMini };
+  // For the phone remote
+  function state() {
+    if (!isOpen() || !v) return null;
+    const it = ctx?.item, m = it?.meta || {};
+    return { kind: 'video', title: data.title, pos: T(), dur: D(), paused: v.paused, volume: v.volume, muted: v.muted,
+      art: m.backdrop || m.poster || null, logo: m.logo || null, hasNext: !!data.next, subs: subs.map(s => s.label), sub: curSub, id: ctx?.id };
+  }
+  function remote(c) {
+    if (!isOpen()) return;
+    if (c.cmd === 'toggle') toggle();
+    else if (c.cmd === 'skip') skip(+c.by || 10);
+    else if (c.cmd === 'seek') seekTo(+c.to || 0);
+    else if (c.cmd === 'vol') { v.volume = Math.max(0, Math.min(1, +c.v)); v.muted = false; osd(`Volume ${Math.round(v.volume * 100)}%`); }
+    else if (c.cmd === 'mute') { v.muted = !v.muted; osd(v.muted ? 'Muted' : 'Sound on'); }
+    else if (c.cmd === 'next' && data.next) playNext();
+    else if (c.cmd === 'stop') close();
+    else if (c.cmd === 'full') { if (isMini()) setMini(false); api.toggleFullscreen(); }
+    else if (c.cmd === 'sub') { selectSub(+c.i); osd(+c.i < 0 ? 'Subtitles off' : subs[+c.i]?.label || ''); }
+  }
+  return { open, close, isOpen, isMini, setMini, state, remote };
 })();
