@@ -128,7 +128,8 @@ function createRemote(ctx) {
         added: Math.max(i.addedAt || 0, i.latestAt || 0), runtime: i.meta?.runtime || null,
         episodes: i.type === 'tv' ? Object.values(i.episodes).sort((a, b) => a.season - b.season || a.episode - b.episode).map(e => ({ s: e.season, e: e.episode, title: i.meta?.seasons?.[e.season]?.episodes?.[e.episode]?.title || null, still: i.meta?.seasons?.[e.season]?.episodes?.[e.episode]?.still || null })) : undefined
       }));
-      const music = Object.values(ctx.store.data.audio?.files || {}).filter(t => t.kind !== 'books').map(t => ({ id: b64(t.path), title: t.title, artist: t.albumArtist || t.artist, album: t.album, track: t.track, disc: t.disc, cover: t.cover, duration: t.duration }));
+      const artA = ctx.store.data.audioArt?.albums || {};
+      const music = Object.values(ctx.store.data.audio?.files || {}).filter(t => t.kind !== 'books').map(t => ({ id: b64(t.path), title: t.title, artist: t.albumArtist || t.artist, album: t.album, track: t.track, disc: t.disc, cover: t.cover || artA[`${(t.albumArtist || t.artist || 'Unknown artist').toLowerCase()}|${(t.album || 'Unknown album').toLowerCase()}`]?.cover || null, duration: t.duration }));
       return json(res, { items, music, progress: ctx.store.data.progress || {}, profile: prof?.name || null });
     }
     if (p === '/api/play-info') {

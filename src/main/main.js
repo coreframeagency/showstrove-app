@@ -310,7 +310,12 @@ ipcMain.handle('plex-import', async (_e, i) => {
 });
 // Music and audiobooks
 const audio = require('./audio');
-const scanAudioNow = () => audio.scanAudio(store, p => send('audio-progress', p)).then(st => { send('audio', st); return st; });
+const audioArt = require('./audioart').createArt({ get store() { return store; }, fetchImpl: (u, o) => net.fetch(u, o), keys: () => store.settings, onChange: () => send('audio', audio.audioState(store)) });
+const scanAudioNow = () => audio.scanAudio(store, p => send('audio-progress', p)).then(st => {
+  send('audio', st);
+  if (net.isOnline()) audioArt.run().catch(() => {}); // covers and artist photos for what's missing
+  return st;
+});
 ipcMain.handle('audio-state', () => audio.audioState(store));
 ipcMain.handle('rescan-audio', () => scanAudioNow());
 ipcMain.handle('add-audio-folder', async (_e, kind) => {

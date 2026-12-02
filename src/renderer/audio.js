@@ -43,7 +43,10 @@ function model() {
     ar.albums.push(al); ar.cover ||= al.cover; ar.count += al.tracks.length;
     artists.set(al.artist.toLowerCase(), ar);
   }
-  for (const b of books.values()) b.files.sort(byTrack);
+  for (const b of books.values()) { b.files.sort(byTrack); b.cover ||= A.art?.books?.[b.id]?.cover || null; }
+  // artwork found online for things that had none in their files
+  for (const al of albums.values()) { al.cover ||= A.art?.albums?.[al.key]?.cover || null; if (al.cover) for (const t of al.tracks) t.cover ||= al.cover; }
+  for (const ar of artists.values()) { const x = A.art?.artists?.[ar.name.toLowerCase()]; ar.photo = x?.photo || null; ar.backdrop = x?.backdrop || null; ar.logo = x?.logo || null; ar.cover = ar.photo || ar.cover || ar.albums.find(a => a.cover)?.cover || null; }
   const sortT = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
   cache = {
     albums: [...albums.values()].sort(sortT),
@@ -103,6 +106,13 @@ function musicHtml() {
     <div class="toolbar"><div class="chips" role="tablist">${tabs.map(([k, l]) => `<button class="chip" data-mtab="${k}" aria-pressed="${A.musicTab === k}">${l}</button>`).join('')}</div>
     ${A.artist ? `<button class="chip" data-artist-clear aria-pressed="true">${icon('x')}${esc(A.artist)}</button>` : ''}</div>`;
   let body = '';
+  const ar = A.artist && m.artists.find(x => x.name === A.artist);
+  if (ar) body += `<div class="artist-hero" style="${ar.backdrop ? `--ahbg:url('${img(ar.backdrop)}')` : ''}">
+      <div class="ah-bg"></div>
+      <span class="ah-photo">${artHtml(ar.photo || ar.cover, ar.name, 'mic')}</span>
+      <div class="ah-info"><small class="kicker">Artist</small>${ar.logo ? `<img class="ah-logo" src="${img(ar.logo)}" alt="${esc(ar.name)}">` : `<h2>${esc(ar.name)}</h2>`}
+        <p>${ar.albums.length} album${ar.albums.length > 1 ? 's' : ''} · ${ar.count} songs</p>
+        <div class="album-actions"><button class="btn primary sm" data-artplay="${esc(ar.name)}">${icon('play')}Play</button><button class="btn ghost sm" data-artshuffle="${esc(ar.name)}">${icon('shuffle')}Shuffle</button></div></div></div>`;
   if (A.musicTab === 'albums') {
     const list = A.artist ? m.albums.filter(a => a.artist === A.artist) : m.albums;
     if (!A.artist) {
@@ -281,6 +291,11 @@ function bindAudio(main) {
       A.sttJobs['b:' + bk.id] = { id: 'b:' + bk.id, status: 'queued', pct: 0 }; rerender(); }
     catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
   });
+  $$('[data-artplay],[data-artshuffle]', main).forEach(b => b.onclick = () => {
+    const ar = model().artists.find(x => x.name === (b.dataset.artplay || b.dataset.artshuffle)); if (!ar) return;
+    const list = ar.albums.flatMap(a => a.tracks);
+    AP.playList(b.dataset.artshuffle ? shuffleArr(list) : list, 0, { shuffled: !!b.dataset.artshuffle });
+  });
   $$('[data-trstop]', main).forEach(b => b.onclick = async () => { await api.sttCancel(b.dataset.trstop); delete A.sttJobs[b.dataset.trstop]; rerender(); });
   const trq = $('[data-trq]', main);
   if (trq) trq.oninput = () => { A.trQ = trq.value.trim(); const bk = findBook(A.book); $('#trRes').innerHTML = A.trQ ? trResults(bk, A.trQ) : ''; };
@@ -323,7 +338,7 @@ const shuffleArr = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i-
 
 function setAudio(st) {
   if (!st) return;
-  Object.assign(A, { tracks: st.tracks, folders: st.folders, bookProgress: st.bookProgress || {}, audioRecent: st.audioRecent || {}, loaded: true });
+  Object.assign(A, { tracks: st.tracks, folders: st.folders, bookProgress: st.bookProgress || {}, audioRecent: st.audioRecent || {}, art: st.art || { albums: {}, artists: {}, books: {} }, loaded: true });
   cache = null;
   rerender();
 }

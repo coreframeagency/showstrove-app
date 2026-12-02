@@ -134,6 +134,7 @@ function audioState(store) {
     tracks: Object.values(d.audio?.files || {}),
     bookProgress: d.bookProgress || {},
     audioRecent: d.audioRecent || {},
+    art: d.audioArt || { albums: {}, artists: {}, books: {} },
     scannedAt: d.audio?.scannedAt || 0
   };
 }
