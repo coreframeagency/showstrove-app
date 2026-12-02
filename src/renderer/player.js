@@ -48,10 +48,12 @@ const Player = (() => {
           ${d.next ? `<button class="icon-btn" id="plNext" aria-label="Next episode (N)" title="Next episode">${icon('next')}</button>` : ''}
           <button class="icon-btn" id="plSubs" aria-label="Subtitles (S)" title="Subtitles">${icon('cc')}</button>
           <button class="icon-btn" id="plAudio" aria-label="Audio and speed" title="Audio and speed">${icon('gauge')}</button>
+          <button class="icon-btn" id="plMini" aria-label="Mini player (P)" title="Keep watching while you browse (P)">${icon('pip')}</button>
           <button class="icon-btn" id="plFull" aria-label="Full screen (F)">${icon('full')}</button>
         </div>
-      </div>`;
-    L.hidden = false;
+      </div>
+      <div class="pl-mini-bar"><button class="icon-btn" id="plMiniPlay" aria-label="Play or pause">${icon('pause')}</button><span class="pl-mini-t">${esc(d.title)}</span><button class="icon-btn" id="plMiniBig" aria-label="Back to full player">${icon('expand')}</button><button class="icon-btn" id="plMiniX" aria-label="Close player">${icon('x')}</button></div>`;
+    L.hidden = false; L.classList.remove('mini');
     document.body.style.overflow = 'hidden';
     v = $('#pv');
     try { v.volume = +(localStorage.getItem('cv-vol') ?? 1); subSize = +(localStorage.getItem('cv-subsize') ?? 30); } catch { /* storage unavailable */ }
@@ -99,6 +101,7 @@ const Player = (() => {
     bindSeek();
     L.addEventListener('mousemove', wake);
     addEventListener('keydown', keys, true);
+    bindMini();
     wake();
   }
 
@@ -301,6 +304,7 @@ const Player = (() => {
   }
   function keys(e) {
     if (!isOpen() || e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+    if (L.classList.contains('mini')) return; // browsing: the app gets the keys
     const k = e.key.toLowerCase();
     const map = {
       ' ': toggle, k: toggle, enter: () => api.toggleFullscreen(),
@@ -309,6 +313,7 @@ const Player = (() => {
       arrowdown: () => { v.volume = Math.max(0, v.volume - 0.05); osd(`Volume ${Math.round(v.volume * 100)}%`); },
       m: () => { v.muted = !v.muted; osd(v.muted ? 'Muted' : 'Sound on'); },
       f: () => api.toggleFullscreen(),
+      p: () => setMini(true),
       s: () => { const n = curSub + 1 >= subs.length ? -1 : curSub + 1; selectSub(n); osd(n < 0 ? 'Subtitles off' : subs[n].label); },
       ',': () => shiftSubs(-0.1), '.': () => shiftSubs(0.1),
       '[': () => { v.playbackRate = Math.max(0.25, +(v.playbackRate - 0.1).toFixed(2)); osd(`Speed ${v.playbackRate}×`); },
@@ -404,6 +409,25 @@ const Player = (() => {
     } catch (e) { toast(String(e.message || e)); }
   }
 
+  /* ---------- Mini player: keep watching in the corner while you browse ---------- */
+  function setMini(on) {
+    if (!L) return;
+    L.classList.toggle('mini', on);
+    closeMenu();
+    if (on) { api.setFullscreen(false); document.body.style.overflow = $('#detailLayer').hidden ? '' : 'hidden'; }
+    else document.body.style.overflow = 'hidden';
+    const syncIcon = () => { const b = $('#plMiniPlay use'); if (b) b.setAttribute('href', v.paused ? '#i-play' : '#i-pause'); };
+    syncIcon(); v.onplay = v.onpause = syncIcon;
+  }
+  function bindMini() {
+    $('#plMini').onclick = () => setMini(true);
+    $('#plMiniBig').onclick = e => { e.stopPropagation(); setMini(false); };
+    $('#plMiniX').onclick = e => { e.stopPropagation(); close(); };
+    $('#plMiniPlay').onclick = e => { e.stopPropagation(); v.paused ? v.play() : v.pause(); };
+    v.addEventListener('dblclick', () => { if (L.classList.contains('mini')) setMini(false); });
+    v.addEventListener('click', e => { if (L.classList.contains('mini')) { e.stopImmediatePropagation(); setMini(false); } }, true);
+  }
+
   /* ---------- Close ---------- */
   function teardown(hide = true) {
     save();
@@ -412,7 +436,7 @@ const Player = (() => {
     removeEventListener('keydown', keys, true);
     if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
     closeMenu();
-    if (hide) { L.hidden = true; L.innerHTML = ''; document.body.style.overflow = $('#detailLayer').hidden ? '' : 'hidden'; }
+    if (hide) { L.hidden = true; L.innerHTML = ''; L.classList.remove('mini'); document.body.style.overflow = $('#detailLayer').hidden ? '' : 'hidden'; }
   }
   function close() {
     teardown(true);
@@ -420,5 +444,6 @@ const Player = (() => {
     window.dispatchEvent(new Event('cv-player-closed'));
   }
 
-  return { open, close, isOpen };
+  const isMini = () => isOpen() && L.classList.contains('mini');
+  return { open, close, isOpen, isMini, setMini };
 })();

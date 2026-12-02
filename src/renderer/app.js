@@ -20,10 +20,23 @@ const byFlag = (a, b) => FLAG_RANK[a.flag.level] - FLAG_RANK[b.flag.level] || b.
 const flagged = (list = S.items) => list.filter(i => i.flag?.level).sort(byFlag);
 const NEW_DAYS = 14;
 const isNew = i => Date.now() - addedAt(i) < NEW_DAYS * 864e5 && !watchedAll(i);
-function splitItems() {
-  S.items = S.allItems.filter(i => !isHidden(i));
-  S.hiddenItems = S.allItems.filter(isHidden);
+const KIDS_OK = /^(G|PG|U|TV-Y|TV-Y7|TV-Y7-FV|TV-G|TV-PG|0|6|7|A|ALL|NR-KIDS)$/i;
+const activeProfile = () => (S.profiles || []).find(p => p.id === S.activeProfile) || { id: 'main', name: 'Me', hue: 35 };
+const kidsMode = () => !!activeProfile().kids;
+function kidsOk(i) {
+  const c = (i.meta?.certification || '').trim();
+  const g = i.meta?.genres || [];
+  if (g.includes('Horror')) return false;
+  if (c) return KIDS_OK.test(c);
+  return g.some(x => x === 'Family' || x === 'Animation' || x === 'Kids');
 }
+function splitItems() {
+  S.items = S.allItems.filter(i => !isHidden(i) && (!kidsMode() || kidsOk(i)));
+  S.hiddenItems = kidsMode() ? [] : S.allItems.filter(isHidden);
+}
+// Titles on a drive that isn't plugged in right now
+const isOffline = i => S.scanReport?.folders?.some(f => f.root === i.root && !f.online);
+const driveName = i => { const d = S.drives?.[i.root]; return d?.label ? `${d.label}${d.letter ? ' (' + d.letter + ')' : ''}` : (/^[a-z]:/i.test(i.root || '') ? `drive ${i.root.slice(0, 2).toUpperCase()}` : 'its drive'); };
 if (api.platform === 'win32') document.body.classList.add('win');
 
 /* ================= Data helpers ================= */
@@ -109,12 +122,13 @@ function cardHtml(it, i = 0, land = false) {
   const art = land
     ? (m.backdrop ? `<img src="${img(m.backdrop)}" alt="" loading="lazy" decoding="async"><span class="land-title">${esc(m.title || it.title)}</span>` : posterInner(it, { loading: isLoading(it) }))
     : posterInner(it, { loading: isLoading(it) });
-  return `<button class="card ${land ? 'land' : ''}" data-id="${esc(it.id)}" style="--i:${i}" aria-label="${esc(m.title || it.title)}">
+  const off = isOffline(it);
+  return `<button class="card ${land ? 'land' : ''} ${off ? 'offline' : ''}" data-id="${esc(it.id)}" style="--i:${i}" aria-label="${esc(m.title || it.title)}">
     <div class="poster">${art}
       ${r ? `<span class="badge-rating">${icon('star')}${r}</span>` : ''}
       ${watchedAll(it) ? `<span class="watched" title="Watched">${icon('check')}</span>` : (isNew(it) ? '<span class="new-badge">New</span>' : '')}
       ${f > 0.01 && f < 0.95 ? `<span class="progress"><i style="transform:scaleX(${f})"></i></span>` : ''}
-      <span class="play-chip">${icon('play')}</span>
+      ${off ? `<span class="off-badge" title="Plug in ${esc(driveName(it))} to watch">${icon('drive')}${esc(driveName(it))}</span>` : `<span class="play-chip">${icon('play')}</span>`}
       ${it.flag?.level ? `<span class="flag-label p-${it.flag.level}">${icon('flag')}${FLAGS[it.flag.level]}</span>` : ''}
       <span class="flag-btn ${it.flag?.level ? 'on p-' + it.flag.level : ''}" data-flag="${esc(it.id)}" role="button" tabindex="0" aria-label="Flag ${esc(m.title || it.title)}" title="Flag">${icon('flag')}</span>
     </div>
@@ -547,6 +561,9 @@ document.addEventListener('click', e => {
   if (t.dataset.goto) return go(t.dataset.goto);
   if (t.dataset.genre) { S.lib[S.view].genre = t.dataset.genre; return render(); }
   if (t.dataset.act === 'pick') { e.preventDefault(); return openPicker(); }
+  if (t.dataset.act === 'profiles') { e.preventDefault(); return openProfileMenu(t); }
+  if (t.dataset.act === 'storage') { e.preventDefault(); return openStorage(); }
+  if (t.dataset.act === 'tidy') { e.preventDefault(); return openTidy(); }
   if (t.dataset.act === 'hidden') { e.preventDefault(); return toggleHiddenTab(); }
   if (t.dataset.act === 'lock') { S.hiddenUnlocked = false; S.lib.movies.hidden = false; render(); return toast('Hidden titles locked'); }
   if (t.classList.contains('card')) return openDetail(t.dataset.id);
@@ -800,9 +817,11 @@ function episodesHtml(it, season) {
         <span class="t"><b>${esc(em.title || `Episode ${x.n}`)}</b>${em.airDate ? `<p>Aired ${esc(fmtDate(em.airDate))}</p>` : ''}</span><span class="rt"></span></div>`;
     }
     const e = x.e;
-    const em = it.meta?.seasons?.[season]?.episodes?.[e.episode] || {};
+    const em0 = it.meta?.seasons?.[season]?.episodes?.[e.episode] || {};
     const f = fraction(e.path);
-    return `<button class="ep" data-ep="${e.season}x${e.episode}" style="--i:${i}">
+    const spoil = S.settings?.spoilerShield && !isDone(e.path) && f < 0.01;
+    const em = spoil ? { ...em0, title: em0.title ? `Episode ${e.episode}` : '', overview: 'Hidden so nothing gets spoiled.' } : em0;
+    return `<button class="ep ${spoil ? 'spoil' : ''}" data-ep="${e.season}x${e.episode}" style="--i:${i}">
       <span class="n">${e.episode}</span>
       <span class="shot">${em.still ? `<img src="${img(em.still)}" alt="" loading="lazy">` : `<span class="thumb-fallback" style="--h:${hueOf(it.title + e.episode)};position:absolute;inset:0"></span>`}
         <span class="pbtn"><span>${icon('play')}</span></span>${f > 0.01 ? `<span class="progress"><i style="transform:scaleX(${f})"></i></span>` : ''}</span>
@@ -837,6 +856,7 @@ $('#detailLayer').addEventListener('scroll', e => {
 /* ================= Playing ================= */
 async function startPlay(id, season, episode, anchor, forceChoose = false) {
   const it = byId(id); if (!it) return;
+  if (isOffline(it)) return toast(`Plug in ${driveName(it)} to watch this`);
   if (it.type === 'tv' && season == null) { const ep = nextEpisode(it); season = ep?.season; episode = ep?.episode; }
   let player = S.settings.defaultPlayer;
   const installed = S.players.map(p => p.id);
@@ -950,6 +970,9 @@ function openSettings(tab = 'general') {
               .map(([v, l]) => `<option value="${v}" ${sel(v, s.metadataLanguage)}>${l}</option>`).join('')}</select>
             <small>Falls back to English when a translation isn't available. Changing it re-downloads details.</small></label>
         </section>
+        <section class="group"><h3>Spoilers</h3>
+          ${tog('sSpoil', s.spoilerShield, 'Spoiler shield', "Blurs thumbnails and hides titles and descriptions of episodes you haven't watched yet")}
+        </section>
         <section class="group"><h3>Updates</h3><p class="hint">Showtrove updates itself and asks before restarting. <span id="sVer"></span></p>
           <div><button class="btn ghost sm" id="sCheckUpd">${icon('refresh')}Check for updates</button></div>
         </section>
@@ -966,6 +989,8 @@ function openSettings(tab = 'general') {
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><span class="hint-s">${S.hiddenItems?.length || 0} hidden</span><button class="btn ghost sm" id="sPin">${icon('lock')}Set or change PIN</button></div>
         </section>
         <section class="group"><h3>Tidy up</h3>
+          <p class="hint">Rename messy downloads into neat folders like <b>Dune (2021)/Dune (2021).mkv</b> and <b>Show/Season 01/Show - S01E01.mkv</b>. You see every change first, and you can undo it.</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost sm" data-act="tidy">${icon('sparkle')}Tidy up file names</button><button class="btn ghost sm" data-act="storage">${icon('drive')}Storage</button></div>
           <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost sm" id="sRescan">${icon('folder')}Rescan folders now</button><button class="btn ghost sm" id="sRefreshAll">${icon('refresh')}Re-download all posters and details</button></div>
         </section>
       </div>
@@ -1058,7 +1083,7 @@ function openSettings(tab = 'general') {
     try { localStorage.setItem('cv-subsize', $('#sSubSize').value); } catch { /* ignore */ }
     const st = await api.saveSettings({
       autoHideAdult: $('#sAutoHide').checked, startView: $('#sStart').value, screensaverMinutes: +$('#sSaver').value, heroAutoplay: $('#sHeroAuto').checked, heroSpeed: +$('#sHeroSpeed').value,
-      reduceMotion: $('#sReduce').checked, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked,
+      reduceMotion: $('#sReduce').checked, spoilerShield: $('#sSpoil').checked, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked,
       tmdbKey: tm, omdbKey: $('#sOmdb').value.trim(), fanartKey: $('#sFanart').value.trim(), subdlKey: $('#sSubdl').value.trim(),
       opensubtitlesKey: $('#sOsKey').value.trim(), opensubtitlesUser: $('#sOsUser').value.trim(), opensubtitlesPass: $('#sOsPass').value,
       subtitleLanguages: $('#sLangs').value.toLowerCase().replace(/[^a-z,-]/g, '') || 'en', autoSubtitles: $('#sAutoSub').checked,
@@ -1212,6 +1237,153 @@ function openPicker(result = null) {
     const ep = result.type === 'tv' ? nextEpisode(result) : null;
     startPlay(result.id, ep?.season, ep?.episode, b);
   });
+}
+
+/* ---------- Profiles ---------- */
+const HUES = [35, 0, 330, 280, 220, 190, 150, 95];
+const avatarHtml = (p, cls = '') => `<span class="avatar ${cls}" style="--h:${p.hue ?? 35}">${esc((p.name || '?').trim()[0]?.toUpperCase() || '?')}</span>`;
+function paintAvatar() {
+  const p = activeProfile(), a = $('#profAvatar'); if (!a) return;
+  a.textContent = (p.name || 'M').trim()[0]?.toUpperCase() || 'M';
+  a.style.setProperty('--h', p.hue ?? 35);
+  a.classList.toggle('kids', !!p.kids);
+  $('#profBtn').title = `${p.name}${p.kids ? ' (kids)' : ''} · switch profile`;
+}
+function popover(anchor, inner, cls = '') {
+  $('.popover')?.remove();
+  const r = anchor.getBoundingClientRect();
+  const el = html(`<div class="popover ${cls}" role="menu">${inner}</div>`);
+  document.body.append(el);
+  el.style.top = `${r.bottom + 8}px`;
+  el.style.right = `${Math.max(12, innerWidth - r.right)}px`;
+  const off = e => { if (!el.contains(e.target) && e.target !== anchor) { el.remove(); removeEventListener('pointerdown', off, true); } };
+  setTimeout(() => addEventListener('pointerdown', off, true));
+  return el;
+}
+function openProfileMenu(anchor) {
+  const el = popover(anchor, `<div class="pm-head">Who's watching?</div>
+    ${S.profiles.map(p => `<button class="pm-item" data-prof="${esc(p.id)}" aria-current="${p.id === S.activeProfile}">${avatarHtml(p)}<span><b>${esc(p.name)}</b>${p.kids ? '<small>Kids</small>' : ''}</span>${p.id === S.activeProfile ? icon('check') : ''}</button>`).join('')}
+    <hr><button class="pm-item quiet" data-manage>${icon('settings')}<span><b>Manage profiles</b></span></button>`);
+  $$('[data-prof]', el).forEach(b => b.onclick = async () => {
+    el.remove();
+    const to = S.profiles.find(p => p.id === b.dataset.prof);
+    if (!to || to.id === S.activeProfile) return;
+    // Leaving a kids profile needs the PIN (when one is set)
+    if (kidsMode() && !to.kids && (await api.pinStatus()).set && !(await pinFlow('enter'))) return;
+    applyState(await api.switchProfile(to.id));
+    toast(`Hi ${to.name}`, 'ok');
+    go('home');
+  });
+  $('[data-manage]', el).onclick = async () => {
+    el.remove();
+    if (kidsMode() && (await api.pinStatus()).set && !(await pinFlow('enter'))) return;
+    openProfiles();
+  };
+}
+function openProfiles(editId = null) {
+  const editing = editId === 'new' ? { id: null, name: '', hue: HUES[S.profiles.length % HUES.length], kids: false } : S.profiles.find(p => p.id === editId);
+  const m = openModal(`<div class="modal-head"><h2>${editing ? (editing.id ? 'Edit profile' : 'New profile') : 'Profiles'}</h2><button class="icon-btn" data-close aria-label="Close">${icon('x')}</button></div>
+    <div class="modal-body">
+    ${editing ? `
+      <div class="prof-edit">
+        <div class="prof-big" id="pfPrev">${avatarHtml(editing, 'xl')}</div>
+        <label class="field"><span>Name</span><input class="input" id="pfName" maxlength="24" value="${esc(editing.name)}" placeholder="e.g. Amma, Kids, Nimal"></label>
+        <div class="field"><span>Colour</span><div class="swatches">${HUES.map(h => `<button class="swatch" data-hue="${h}" style="--h:${h}" aria-pressed="${h === editing.hue}" aria-label="Colour ${h}"></button>`).join('')}</div></div>
+        <label class="toggle"><span><b>Kids profile</b><small>Only shows family-friendly titles. Hidden titles never show. Switching away needs your PIN.</small></span><input type="checkbox" id="pfKids" ${editing.kids ? 'checked' : ''}><i aria-hidden="true"></i></label>
+        <p class="hint">Each profile keeps its own Continue watching and what's been watched.</p>
+      </div>` : `
+      <div class="prof-grid">
+        ${S.profiles.map(p => `<button class="prof-tile" data-edit="${esc(p.id)}">${avatarHtml(p, 'xl')}<b>${esc(p.name)}</b><small>${p.kids ? 'Kids' : p.id === S.activeProfile ? 'Watching now' : '&nbsp;'}</small></button>`).join('')}
+        <button class="prof-tile add" data-edit="new"><span class="avatar xl add">${icon('plus')}</span><b>Add profile</b><small>&nbsp;</small></button>
+      </div>`}
+    </div>
+    <div class="modal-foot">${editing ? `${editing.id && S.profiles.length > 1 ? `<button class="btn quiet danger" id="pfDel">Delete</button>` : ''}<span class="pl-spacer" style="flex:1"></span><button class="btn quiet" id="pfBack">Back</button><button class="btn primary" id="pfSave">${icon('check')}Save</button>` : `<span class="hint-s">Click a profile to edit it</span><button class="btn primary" data-close>Done</button>`}</div>`);
+  $$('[data-close]', m).forEach(b => b.onclick = closeModal);
+  if (!editing) { $$('[data-edit]', m).forEach(b => b.onclick = () => openProfiles(b.dataset.edit)); return; }
+  let hue = editing.hue;
+  const prev = () => { $('#pfPrev').innerHTML = avatarHtml({ name: $('#pfName').value || '?', hue }, 'xl'); };
+  $('#pfName').oninput = prev;
+  $$('[data-hue]', m).forEach(b => b.onclick = () => { hue = +b.dataset.hue; $$('[data-hue]', m).forEach(x => x.setAttribute('aria-pressed', String(x === b))); prev(); });
+  $('#pfBack').onclick = () => openProfiles();
+  $('#pfSave').onclick = async () => {
+    const name = $('#pfName').value.trim();
+    if (!name) { const f = $('#pfName'); f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake'); return; }
+    if ($('#pfKids').checked && !(await api.pinStatus()).set) toast('Tip: set a PIN in Settings → Library so kids can\'t switch profiles');
+    applyState(await api.saveProfile({ id: editing.id, name, hue, kids: $('#pfKids').checked }));
+    openProfiles();
+  };
+  const del = $('#pfDel');
+  if (del) del.onclick = async () => {
+    if (del.dataset.confirm !== '1') { del.dataset.confirm = '1'; del.textContent = 'Click again: deletes its watch history'; return; }
+    applyState(await api.removeProfile(editing.id)); openProfiles();
+  };
+}
+
+/* ---------- Storage ---------- */
+const fmtSize = b => b >= 1e12 ? (b / 1e12).toFixed(2) + ' TB' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : b > 0 ? Math.round(b / 1e3) + ' KB' : '0';
+async function openStorage() {
+  const m = openModal(`<div class="modal-head"><h2>Storage</h2><button class="icon-btn" data-close aria-label="Close">${icon('x')}</button></div>
+    <div class="modal-body storage" id="stBody"><div class="st-loading"><span class="pl-spinner on" style="position:static"></span><p class="hint">Measuring your library…</p></div></div>
+    <div class="modal-foot"><span class="hint-s">Showtrove never deletes files. Use "Show in folder" to decide yourself.</span><button class="btn primary" data-close>Done</button></div>`);
+  m.classList.add('wide-modal');
+  $$('[data-close]', m).forEach(b => b.onclick = closeModal);
+  const rep = await api.storageReport();
+  const body = $('#stBody'); if (!body) return;
+  const byIdSize = Object.fromEntries(rep.items.map(i => [i.id, i]));
+  const rows = list => list.map(({ it, size }) => `<div class="st-row">
+      <span class="st-thumb">${it.meta?.poster ? `<img src="${img(it.meta.poster)}" alt="">` : `<span class="thumb-fallback" style="--h:${hueOf(it.title)};position:absolute;inset:0"></span>`}</span>
+      <span class="st-t"><b>${esc(it.meta?.title || it.title)}</b><small>${esc([it.meta?.year || it.year, it.type === 'tv' ? `${Object.keys(it.episodes).length} episodes` : 'Movie', watchedAll(it) ? 'Watched' : ''].filter(Boolean).join(' · '))}</small></span>
+      <span class="st-size num">${fmtSize(size)}</span>
+      <button class="btn quiet sm" data-reveal="${esc(it.type === 'tv' ? sortedEps(it)[0]?.path : it.files[0])}">${icon('folder')}Show in folder</button></div>`).join('');
+  const all = S.allItems.map(it => ({ it, size: byIdSize[it.id]?.size || 0 })).filter(x => x.size > 0);
+  const biggest = [...all].sort((a, b) => b.size - a.size).slice(0, 12);
+  const doneBig = all.filter(x => watchedAll(x.it) && x.size > 2e9).sort((a, b) => b.size - a.size).slice(0, 12);
+  const totalLib = all.reduce((n, x) => n + x.size, 0);
+  body.innerHTML = `
+    <div class="st-drives">${rep.roots.map(r => {
+      const pctLib = r.total ? Math.min(100, r.used / r.total * 100) : 0;
+      const pctOther = r.total ? Math.max(0, 100 - pctLib - r.free / r.total * 100) : 0;
+      return `<div class="st-drive ${r.online ? '' : 'off'}">
+        <div class="st-dh">${icon('drive')}<b>${esc(r.drive?.label || r.root)}</b><small>${esc(r.drive?.label ? r.root : '')}</small><span class="num">${r.online ? (r.free != null ? `${fmtSize(r.free)} free` : '') : 'Not plugged in'}</span></div>
+        ${r.total ? `<div class="st-bar"><i class="lib" style="width:${pctLib}%"></i><i class="other" style="width:${pctOther}%"></i></div>
+        <div class="st-legend"><span><i class="lib"></i>Your library ${fmtSize(r.used)}</span><span><i class="other"></i>Other files</span><span><i class="free"></i>Free ${fmtSize(r.free)}</span></div>` : `<p class="hint-s">Library on this drive: ${fmtSize(r.used)}</p>`}
+      </div>`; }).join('')}</div>
+    <p class="hint">Your whole library takes <b>${fmtSize(totalLib)}</b>.</p>
+    ${doneBig.length ? `<section class="group"><h3>Watched and taking space</h3><p class="hint">You've finished these. Clear them if you need room.</p><div class="st-list">${rows(doneBig)}</div></section>` : ''}
+    <section class="group"><h3>Biggest titles</h3><div class="st-list">${rows(biggest)}</div></section>`;
+  $$('[data-reveal]', body).forEach(b => b.onclick = () => api.showInFolder(b.dataset.reveal));
+}
+
+/* ---------- Tidy up file names ---------- */
+async function openTidy() {
+  const plan = await api.tidyPlan();
+  const rel = (p, it) => { const r = it?.root || ''; return p.startsWith(r) ? p.slice(r.length).replace(/^[\\/]/, '') : p; };
+  const m = openModal(`<div class="modal-head"><h2>Tidy up file names</h2><button class="icon-btn" data-close aria-label="Close">${icon('x')}</button></div>
+    <div class="modal-body tidy">
+      ${S.tidyUndo ? `<div class="tidy-undo">${icon('info')}<span>Last tidy moved ${S.tidyUndo.count} file${S.tidyUndo.count > 1 ? 's' : ''}.</span><button class="btn ghost sm" id="tdUndo">Undo it</button></div>` : ''}
+      ${plan.length ? `<p class="hint">Showtrove will rename and move these files inside the same folder you added. Subtitle files go with them. Nothing is deleted.</p>
+      <label class="toggle compact"><span><b>Select all</b></span><input type="checkbox" id="tdAll" checked><i aria-hidden="true"></i></label>
+      <div class="tidy-list">${plan.map((x, i) => { const it = byId(x.id); return `<label class="tidy-row"><input type="checkbox" data-i="${i}" checked>
+        <span><small class="from">${esc(rel(x.from, it))}</small><b class="to">${esc(rel(x.to, it))}</b></span></label>`; }).join('')}</div>`
+      : `<div class="empty-sm">${icon('check')}<b>Everything is already neat</b><p class="hint">All files follow the clean naming. Nothing to change.</p></div>`}
+    </div>
+    <div class="modal-foot"><span class="hint-s" id="tdN">${plan.length ? `${plan.length} file${plan.length > 1 ? 's' : ''} to tidy` : ''}</span><button class="btn quiet" data-close>Cancel</button>${plan.length ? `<button class="btn primary" id="tdGo">${icon('sparkle')}Tidy ${plan.length} file${plan.length > 1 ? 's' : ''}</button>` : ''}</div>`);
+  m.classList.add('wide-modal');
+  $$('[data-close]', m).forEach(b => b.onclick = closeModal);
+  const picked = () => $$('[data-i]', m).filter(c => c.checked).map(c => plan[+c.dataset.i]);
+  const count = () => { const n = picked().length; const g = $('#tdGo'); if (g) { g.disabled = !n; g.lastChild.textContent = `Tidy ${n} file${n === 1 ? '' : 's'}`; } };
+  $$('[data-i]', m).forEach(c => c.onchange = count);
+  const all = $('#tdAll'); if (all) all.onchange = () => { $$('[data-i]', m).forEach(c => { c.checked = all.checked; }); count(); };
+  const undo = $('#tdUndo');
+  if (undo) undo.onclick = async () => { undo.disabled = true; const r = await api.tidyUndo(); applyState(r.state); closeModal(); toast(`Put ${r.done} file${r.done === 1 ? '' : 's'} back where they were`, 'ok'); };
+  const goBtn = $('#tdGo');
+  if (goBtn) goBtn.onclick = async () => {
+    const moves = picked(); if (!moves.length) return;
+    goBtn.disabled = true; goBtn.lastChild.textContent = 'Tidying…';
+    const r = await api.tidyApply(moves);
+    applyState(r.state); closeModal();
+    toastAction(`Tidied ${r.done} file${r.done === 1 ? '' : 's'}${r.failed.length ? ` · ${r.failed.length} skipped (open in another program?)` : ''}`, 'Undo', async () => { const u = await api.tidyUndo(); applyState(u.state); toast('Undone', 'ok'); });
+  };
 }
 
 /* ---------- Continue watching: remove ---------- */
@@ -1398,8 +1570,9 @@ function applyState(st) {
   window.__players = st.players;
   document.body.classList.toggle('reduce-motion', !!st.settings?.reduceMotion);
   document.body.classList.toggle('no-hero-auto', st.settings?.heroAutoplay === false);
-  Object.assign(S, { allItems: st.items, progress: st.progress, settings: st.settings, builtIn: st.builtIn || [], scanReport: st.scanReport || null, dismissed: st.dismissed || {}, intros: st.intros || {}, players: st.players, folders: st.folders, online: st.online });
+  Object.assign(S, { allItems: st.items, progress: st.progress, settings: st.settings, builtIn: st.builtIn || [], scanReport: st.scanReport || null, dismissed: st.dismissed || {}, intros: st.intros || {}, profiles: st.profiles || [], activeProfile: st.activeProfile, drives: st.drives || {}, tidyUndo: st.tidyUndo || null, players: st.players, folders: st.folders, online: st.online });
   splitItems();
+  paintAvatar();
   render();
 }
 function refreshCards(id) {

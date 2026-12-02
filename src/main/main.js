@@ -4,6 +4,7 @@ const fs = require('fs');
 const { Readable } = require('stream');
 
 const Store = require('./store');
+const feat = require('./features');
 const { scanLibrary, watchFolders } = require('./scanner');
 const { runQueue, searchTmdb } = require('./metadata');
 const { detectPlayers, launch } = require('./players');
@@ -88,6 +89,9 @@ function stateForUi() {
     scanReport: store.data.scanReport || null,
     dismissed: store.data.dismissed || {},
     intros: store.data.intros || {},
+    profiles: store.data.profiles, activeProfile: store.data.activeProfile,
+    drives: store.data.drives || {},
+    tidyUndo: store.data.tidyLog ? { at: store.data.tidyLog.at, count: store.data.tidyLog.moves.length } : null,
     players: detectPlayers(store.settings).map(({ id, name }) => ({ id, name })),
     online: net.isOnline()
   };
@@ -104,6 +108,7 @@ async function fetchMeta(opts = {}) {
 
 async function rescan() {
   send('scan-status', { scanning: true });
+  await feat.syncDrives(store).catch(() => {});
   const r = await scanLibrary(store);
   send('library', stateForUi());
   send('scan-status', { scanning: false, ...r });
@@ -239,6 +244,14 @@ ipcMain.handle('save-progress', (_e, { file, pos, dur }) => {
 
 // ---------- Library ----------
 ipcMain.handle('get-state', () => stateForUi());
+// Profiles, storage, tidy files
+ipcMain.handle('switch-profile', (_e, id) => { feat.switchProfile(store, id); return stateForUi(); });
+ipcMain.handle('save-profile', (_e, p) => { feat.saveProfile(store, p); return stateForUi(); });
+ipcMain.handle('remove-profile', (_e, id) => { feat.removeProfile(store, id); return stateForUi(); });
+ipcMain.handle('storage-report', () => feat.storageReport(store));
+ipcMain.handle('tidy-plan', (_e, ids) => feat.tidyPlan(store, ids));
+ipcMain.handle('tidy-apply', async (_e, moves) => { stopWatching(); const r = await feat.tidyApply(store, moves); restartWatchers(); await rescan(); return { ...r, state: stateForUi() }; });
+ipcMain.handle('tidy-undo', async () => { stopWatching(); const r = await feat.tidyUndo(store); restartWatchers(); await rescan(); return { ...r, state: stateForUi() }; });
 ipcMain.handle('rescan', () => rescan());
 ipcMain.handle('add-folder', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose a folder with movies or TV shows', properties: ['openDirectory', 'multiSelections'] });
@@ -349,6 +362,7 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   store = new Store(process.env.SHOWTROVE_DATA || app.getPath('userData'));
+  feat.ensureProfiles(store);
   registerProtocol();
   createWindow();
   restartWatchers();

@@ -44,5 +44,12 @@ contextBridge.exposeInMainWorld('api', {
   installUpdate: () => ipcRenderer.invoke('install-update'),
   checkUpdates: () => ipcRenderer.invoke('check-updates'),
   appVersion: () => ipcRenderer.invoke('app-version'),
+  switchProfile: (id) => ipcRenderer.invoke('switch-profile', id),
+  saveProfile: (p) => ipcRenderer.invoke('save-profile', p),
+  removeProfile: (id) => ipcRenderer.invoke('remove-profile', id),
+  storageReport: () => ipcRenderer.invoke('storage-report'),
+  tidyPlan: (ids) => ipcRenderer.invoke('tidy-plan', ids),
+  tidyApply: (moves) => ipcRenderer.invoke('tidy-apply', moves),
+  tidyUndo: () => ipcRenderer.invoke('tidy-undo'),
   platform: process.platform
 });
