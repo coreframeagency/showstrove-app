@@ -3,7 +3,8 @@
 
 const A = {
   tracks: [], folders: [], bookProgress: {}, audioRecent: {}, loaded: false, scanning: null,
-  musicTab: 'albums', album: null, artist: null, book: null
+  musicTab: 'albums', album: null, artist: null, book: null,
+  trHas: {}, tr: {}, sttJobs: {}, trQ: ''
 };
 
 /* ================= Library model ================= */
@@ -192,12 +193,58 @@ function bookPageHtml(b) {
           ${p ? `<button class="btn ghost" data-brestart="${esc(b.id)}">${icon('refresh')}From the start</button>` : ''}</div>
       </div>
     </div>
+    ${transcriptBox(b)}
     ${list ? `<h2 class="row-title grid-title">${b.files.length > 1 ? 'Parts' : 'Chapters'}</h2><div class="songs chapters">${list.map((c, i) => {
       const on = c.file === curFile && curPos >= c.start && curPos < c.start + c.dur;
       return `<button class="song ${on ? 'on' : ''}" data-bch="${i}"><span class="s-n num">${i + 1}</span><span class="s-t"><b>${esc(c.title)}</b></span><span class="s-eq" aria-hidden="true"><i></i><i></i><i></i></span><span class="s-d num">${fmtTime(c.dur)}</span></button>`;
     }).join('')}</div>` : ''}
   </div>`;
 }
+function transcriptBox(b) {
+  const job = A.sttJobs['b:' + b.id];
+  const has = A.trHas[b.id];
+  const busy = job && ['queued', 'running', 'downloading'].includes(job.status);
+  if (has && !busy) return `<div class="tr-box">
+      <label class="tr-search">${icon('search')}<input type="search" placeholder="Search inside this book" data-trq value="${esc(A.trQ)}" spellcheck="false"></label>
+      <div class="tr-results" id="trRes">${A.trQ ? trResults(b, A.trQ) : `<p class="hint-s">${icon('sparkle')}Transcript ready. Search it here, or open the player and tap <b>Text</b> to read along.</p>`}</div></div>`;
+  if (busy) return `<div class="tr-box"><div class="tr-prog"><span class="pl-spinner on"></span><div><b>${job.status === 'downloading' ? 'Downloading the AI model (one time only)…' : 'Making a transcript…'}</b>
+      <span class="bc-bar"><i style="transform:scaleX(${(job.pct || 0) / 100})"></i></span><small>${job.pct || 0}% · runs on this PC, you can keep using Showtrove</small></div>
+      <button class="btn quiet sm" data-trstop="${esc(job.id)}">Stop</button></div></div>`;
+  return `<div class="tr-box"><div class="tr-make">
+      <span class="tr-ico">${icon('sparkle')}</span>
+      <div><b>Read along and search inside this book</b><p class="hint-s">Showtrove can turn the narration into text with AI that runs on this PC. No internet needed after a one-time download. Long books take a while, so leave it running.</p>
+      ${job?.status === 'error' ? `<p class="hint-s warn">${esc(job.error)}</p>` : ''}</div>
+      <button class="btn ghost" data-trmake="${esc(b.id)}">${icon('sparkle')}Make transcript</button></div></div>`;
+}
+function trResults(b, q) {
+  const t = A.tr[b.id]; if (!t) { loadTranscript(b).then(() => { const r = $('#trRes'); if (r && A.book === b.id) r.innerHTML = trResults(b, A.trQ); }); return '<p class="hint-s">Searching…</p>'; }
+  const needle = q.toLowerCase(), out = [];
+  b.files.forEach((f, fi) => (t[f.path] || []).forEach(s => { if (out.length < 60 && s.t.toLowerCase().includes(needle)) out.push({ f, fi, s }); }));
+  if (!out.length) return `<p class="hint-s">No “${esc(q)}” in this book${b.files.some(f => !t[f.path]) ? ' yet' : ''}.</p>`;
+  const mark = txt => esc(txt).replace(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark>${m}</mark>`);
+  return `<p class="hint-s">${out.length}${out.length === 60 ? '+' : ''} place${out.length === 1 ? '' : 's'}</p>` + out.map(x => `<button class="tr-hit" data-trjump="${x.fi}:${x.s.s}"><span class="num">${b.files.length > 1 ? `Part ${x.fi + 1} · ` : ''}${fmtTime(x.s.s)}</span><span>${mark(x.s.t)}</span></button>`).join('');
+}
+async function loadTranscript(b) {
+  if (A.tr[b.id]) return A.tr[b.id];
+  A.tr[b.id] = await api.sttTranscript(b.files.map(f => f.path)).catch(() => ({}));
+  return A.tr[b.id];
+}
+async function checkTranscript(b) {
+  const r = await api.sttHas(b.files.map(f => f.path)).catch(() => []);
+  const had = A.trHas[b.id];
+  A.trHas[b.id] = r.some(x => x && x.n);
+  if (had !== A.trHas[b.id] && A.book === b.id) rerender();
+}
+api.onStt(m => {
+  if (m.type !== 'job' || m.job.kind !== 'book') return;
+  A.sttJobs[m.job.id] = m.job;
+  const id = m.job.id.slice(2);
+  if (m.job.status === 'done') { delete A.tr[id]; A.trHas[id] = true; AP.refreshText?.(id); toast(`Transcript ready: ${m.job.title}`, 'ok'); }
+  if (A.book !== id) return;
+  const bar = $('.tr-prog');
+  if (bar && ['running', 'queued', 'downloading'].includes(m.job.status)) { $('.bc-bar i', bar).style.transform = `scaleX(${(m.job.pct || 0) / 100})`; $('small', bar).textContent = `${m.job.pct || 0}% · runs on this PC, you can keep using Showtrove`; $('b', bar).textContent = m.job.status === 'downloading' ? 'Downloading the AI model (one time only)…' : 'Making a transcript…'; }
+  else rerender();
+});
 function scanningNote() {
   return A.scanning ? `<div class="scan-note"><span class="pl-spinner on"></span>Reading your files… ${A.scanning.done} of ${A.scanning.total}</div>` : '';
 }
@@ -227,6 +274,21 @@ function bindAudio(main) {
     if (bk.files.length > 1) AP.playBook(bk, { file: bk.files[i].path, pos: 0 });
     else AP.playBook(bk, { file: bk.files[0].path, pos: A.chapters[bk.id][i].start });
   });
+  $$('[data-trmake]', main).forEach(b => b.onclick = async () => {
+    const bk = findBook(b.dataset.trmake); if (!bk) return;
+    try { const st = await api.sttStart({ kind: 'book', id: bk.id, files: bk.files.map(f => f.path), title: bk.title });
+      if (!st.available) return toast('The offline AI isn\'t included in this version');
+      A.sttJobs['b:' + bk.id] = { id: 'b:' + bk.id, status: 'queued', pct: 0 }; rerender(); }
+    catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+  });
+  $$('[data-trstop]', main).forEach(b => b.onclick = async () => { await api.sttCancel(b.dataset.trstop); delete A.sttJobs[b.dataset.trstop]; rerender(); });
+  const trq = $('[data-trq]', main);
+  if (trq) trq.oninput = () => { A.trQ = trq.value.trim(); const bk = findBook(A.book); $('#trRes').innerHTML = A.trQ ? trResults(bk, A.trQ) : ''; };
+  main.onclick = e => {
+    const h = e.target.closest('[data-trjump]'); if (!h) return;
+    const bk = findBook(A.book); const [fi, s] = h.dataset.trjump.split(':');
+    AP.playBook(bk, { file: bk.files[+fi].path, pos: Math.max(0, +s - 1) });
+  };
   $$('[data-aback]', main).forEach(b => b.onclick = () => { A.album = null; A.book = null; rerender(true); });
   const songs = $$('[data-song]', main);
   songs.forEach(b => b.onclick = () => {
@@ -248,8 +310,9 @@ async function openAlbum(key) {
   if (al?.cover) { const c = await ambientFrom(al.cover).catch(() => null); if (c && A.album === key) { $('.album-page')?.style.setProperty('--amb', c); A.amb = c; } }
 }
 async function openBook(id) {
-  A.book = id; A.amb = null; rerender(true);
+  A.book = id; A.amb = null; A.trQ = ''; rerender(true);
   const b = findBook(id);
+  if (b) checkTranscript(b);
   if (b?.cover) ambientFrom(b.cover).then(c => { if (c && A.book === id) { $('.album-page')?.style.setProperty('--amb', c); A.amb = c; } }).catch(() => {});
   if (b && b.files.length === 1 && !(A.chapters ||= {})[id]) {
     A.chapters[id] = await api.chapters(b.files[0].path).catch(() => []);
@@ -306,11 +369,24 @@ const AP = (() => {
     let speed = 1; try { speed = +(localStorage.getItem('st-bspeed') || 1); } catch { /* ignore */ }
     ctx = { book: b.id, title: b.title, author: b.author, cover: b.cover, speed: A.bookProgress[b.id]?.speed || speed };
     let i = p?.file ? Math.max(0, queue.findIndex(f => f.path === p.file)) : 0;
-    let at = p && !p.done ? Math.max(0, (p.pos || 0) - 5) : 0; // a few seconds back so you know where you are
+    let at = p && !p.done ? Math.max(0, (p.pos || 0) - (from ? 0 : 5)) : 0; // a few seconds back so you know where you are
     if (p?.done && !from) { i = 0; at = 0; }
     load(i, at);
     if (b.files.length === 1 && !(A.chapters ||= {})[b.id]) api.chapters(b.files[0].path).then(c => { A.chapters[b.id] = c; bar(); }).catch(() => {});
+    loadText();
   }
+  /* read-along text for audiobooks that have a transcript */
+  let trSegs = null, npTab = 'chapters', userScrollT = 0, lastTx = -1;
+  async function loadText() {
+    trSegs = null; lastTx = -1;
+    const b = ctx.book && findBook(ctx.book); if (!b) return;
+    const has = await api.sttHas(b.files.map(f => f.path)).catch(() => []);
+    if (!has.some(x => x && x.n)) return;
+    const t = await loadTranscript(b);
+    if (ctx.book !== b.id) return;
+    trSegs = t; if (full) paintFull();
+  }
+  function refreshText(id) { if (ctx.book === id) { delete A.tr[id]; loadText(); } }
   const cur = () => queue[idx];
   function next(auto = false) {
     if (ctx.book) { if (idx + 1 < queue.length) load(idx + 1); else finishBook(); return; }
@@ -491,7 +567,7 @@ const AP = (() => {
       const fi = root.querySelector('[data-np-fill]'); if (fi) fi.style.transform = `scaleX(${f})`;
       const kn = root.querySelector('[data-np-knob]'); if (kn) kn.style.left = `${f * 100}%`;
     };
-    set(barEl); if (full) set(full);
+    set(barEl); if (full) { set(full); followText(); }
     if (ctx.book) { const c = currentChapter(); if (c && c.i !== lastCh) { lastCh = c.i; bar(); session(); } }
   }
   let lastCh = null;
@@ -516,6 +592,8 @@ const AP = (() => {
     full.addEventListener('click', e => {
       const b = e.target.closest('[data-np]'); if (b) return onBarClick(e);
       const q = e.target.closest('[data-q]'); if (q) { load(+q.dataset.q); return; }
+      const tb = e.target.closest('[data-tab]'); if (tb) { npTab = tb.dataset.tab; userScrollT = 0; paintFull(); return; }
+      const tx2 = e.target.closest('[data-tx]'); if (tx2) { el.currentTime = +tx2.dataset.tx; userScrollT = 0; el.play(); return; }
       const c = e.target.closest('[data-ch]'); if (c) { const ch = chapterList()[+c.dataset.ch]; if (queue.length > 1) load(ch.i); else el.currentTime = ch.start; }
       if (e.target.closest('[data-full-close]')) closeFull();
     });
@@ -530,9 +608,12 @@ const AP = (() => {
     const t = cur(); if (!t) return closeFull();
     const book = !!ctx.book, cover = book ? ctx.cover : t.cover;
     const chs = book ? chapterList() : null, cc = book ? currentChapter() : null;
-    const side = book
+    const tabs = book && trSegs ? `<div class="npf-tabs"><button data-tab="chapters" class="${npTab !== 'text' ? 'on' : ''}">${queue.length > 1 ? 'Parts' : 'Chapters'}</button><button data-tab="text" class="${npTab === 'text' ? 'on' : ''}">${icon('sparkle')}Text</button></div>` : '';
+    const side = book && trSegs && npTab === 'text'
+      ? tabs + `<div class="np-list np-read" id="npText">${(trSegs[t.path] || []).map((s, i) => `<p class="tx" data-tx="${s.s}" data-i="${i}">${esc(s.t)}</p>`).join('') || '<p class="hint">No text for this part yet.</p>'}</div>`
+      : tabs + (book
       ? (chs?.length ? `<h3>${queue.length > 1 ? 'Parts' : 'Chapters'}</h3><div class="np-list">${chs.map(c => `<button class="np-li ${cc?.i === c.i ? 'on' : ''}" data-ch="${c.i}"><span class="num">${c.i + 1}</span><b>${esc(c.title)}</b><small class="num">${fmtTime(c.dur)}</small></button>`).join('')}</div>` : '')
-      : `<h3>Up next</h3><div class="np-list">${queue.slice(idx + 1, idx + 40).map((q, j) => `<button class="np-li" data-q="${idx + 1 + j}">${q.cover ? `<img src="${img(q.cover)}" alt="">` : '<span class="num">♪</span>'}<b>${esc(q.title)}<small>${esc(q.artist || '')}</small></b><small class="num">${fmtTime(q.duration)}</small></button>`).join('') || '<p class="hint">Nothing queued. It stops after this song.</p>'}</div>`;
+      : `<h3>Up next</h3><div class="np-list">${queue.slice(idx + 1, idx + 40).map((q, j) => `<button class="np-li" data-q="${idx + 1 + j}">${q.cover ? `<img src="${img(q.cover)}" alt="">` : '<span class="num">♪</span>'}<b>${esc(q.title)}<small>${esc(q.artist || '')}</small></b><small class="num">${fmtTime(q.duration)}</small></button>`).join('') || '<p class="hint">Nothing queued. It stops after this song.</p>'}</div>`);
     full.innerHTML = `
       <div class="npf-bg">${cover ? `<img src="${img(cover)}" alt="">` : ''}</div>
       <button class="icon-btn npf-close" data-full-close aria-label="Close">${icon('down')}</button>
@@ -548,8 +629,21 @@ const AP = (() => {
         ${book ? `<div class="npf-extra"><button class="np-pill" data-np="speed">${fmtSpeed(ctx.speed)}</button><button class="np-pill ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep">${icon('moon')}${sleepEnd ? `${Math.ceil((sleepEnd - Date.now()) / 60000)} min` : sleepChapter !== false ? 'End of chapter' : 'Sleep'}</button></div>` : ''}
       </div>
       <aside class="npf-side">${side}</aside>`;
+    lastTx = -1;
     tick();
     full.querySelector('.np-li.on')?.scrollIntoView({ block: 'center' });
+    const nt = full.querySelector('#npText');
+    if (nt) ['wheel', 'touchmove', 'pointerdown'].forEach(ev => nt.addEventListener(ev, () => { userScrollT = Date.now(); }, { passive: true }));
+  }
+  function followText() {
+    if (!full || npTab !== 'text' || !trSegs) return;
+    const segs = trSegs[cur()?.path] || []; const t = el.currentTime;
+    let i = -1; for (let k = 0; k < segs.length; k++) { if (segs[k].s <= t + 0.15) i = k; else break; }
+    if (i === lastTx) return;
+    full.querySelector('.tx.on')?.classList.remove('on');
+    const p = full.querySelector(`.tx[data-i="${i}"]`);
+    if (p) { p.classList.add('on'); if (Date.now() - userScrollT > 4000) p.scrollIntoView({ block: 'center', behavior: lastTx < 0 ? 'auto' : 'smooth' }); }
+    lastTx = i;
   }
 
   // Video takes over: music pauses
@@ -573,7 +667,7 @@ const AP = (() => {
     else if (c.cmd === 'prev') ctx.book ? skip(-30) : prev();
     else if (c.cmd === 'stop') stop();
   }
-  return { state, remote, playList, playBook, toggle: () => (el.paused ? el.play() : el.pause()), get current() { return cur(); }, get playing() { return !el.paused; }, stop };
+  return { refreshText, state, remote, playList, playBook, toggle: () => (el.paused ? el.play() : el.pause()), get current() { return cur(); }, get playing() { return !el.paused; }, stop };
 })();
 window.AP = AP;
 window.audioView = audioView;

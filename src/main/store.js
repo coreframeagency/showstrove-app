@@ -42,7 +42,7 @@ class Store {
       tmdbKey: '', omdbKey: '', fanartKey: '', subdlKey: '', opensubtitlesKey: '', opensubtitlesUser: '', opensubtitlesPass: '',
       subtitleLanguages: 'en', autoSubtitles: true,
       region: (() => { try { return require('electron').app.getLocaleCountryCode() || 'US'; } catch { return 'US'; } })(),
-      screensaverMinutes: 5, spoilerShield: false,
+      screensaverMinutes: 5, spoilerShield: false, aiQuality: 'fast', aiAutoSubs: false,
       autoHideAdult: true, startView: 'home', heroAutoplay: true, heroSpeed: 9, reduceMotion: false, autoNext: true,
       defaultPlayer: 'ask', // ask | builtin | kmplayer | vlc | potplayer | mpc | system | custom
       customPlayerPath: '', kmplayerPath: '', vlcPath: '',

@@ -117,4 +117,4 @@ function stopAll() { if (current) { try { current.kill('SIGKILL'); } catch { /* 
 
 function stopSlot(slot) { if (slots[slot]) { try { slots[slot].kill('SIGKILL'); } catch { /* gone */ } delete slots[slot]; } }
 
-module.exports = { available, probe, stream, stopAll, stopSlot, extractSub, langName };
+module.exports = { available, probe, stream, stopAll, stopSlot, extractSub, langName, get ffmpegPath() { return ffmpegPath; } };

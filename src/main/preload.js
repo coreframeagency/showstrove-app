@@ -71,5 +71,13 @@ contextBridge.exposeInMainWorld('api', {
   plexLogin: () => ipcRenderer.invoke('plex-login'),
   plexImport: (i) => ipcRenderer.invoke('plex-import', i),
   onPlexProgress: on('plex-progress'),
+  sttState: () => ipcRenderer.invoke('stt-state'),
+  sttModel: (q) => ipcRenderer.invoke('stt-model', q),
+  sttStart: (o) => ipcRenderer.invoke('stt-start', o),
+  sttCancel: (id) => ipcRenderer.invoke('stt-cancel', id),
+  sttTranscript: (files) => ipcRenderer.invoke('stt-transcript', files),
+  sttHas: (files) => ipcRenderer.invoke('stt-has', files),
+  aiSub: (file) => ipcRenderer.invoke('ai-sub', file),
+  onStt: on('stt'),
   platform: process.platform
 });

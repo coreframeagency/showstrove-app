@@ -43,6 +43,7 @@ async function findLocalSubs(videoPath) {
     if (!matches) continue;
     if (path.extname(c).toLowerCase() === '.sub') continue; // VobSub needs .idx, external players only
     const lang = guessLang(n.slice(base.length));
+    if (/\.ai$/.test(n)) { out.push({ path: c, lang, ai: true, label: `${LANG_NAMES[lang] || 'Subtitles'} · made by AI` }); continue; }
     out.push({ path: c, lang, label: (LANG_NAMES[lang] || (lang ? lang.toUpperCase() : 'Subtitle')) + ` · ${path.basename(c)}` });
   }
   return out;

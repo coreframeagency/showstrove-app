@@ -102,6 +102,8 @@ const Player = (() => {
     L.addEventListener('mousemove', wake);
     addEventListener('keydown', keys, true);
     bindMini();
+    aiJob = null; aiSeen = 0; watchAi();
+    if (d.aiStarted) { aiJob = { status: 'queued', pct: 0 }; setTimeout(() => osd('No subtitles found, so Showtrove is making them from the audio…', 4500), 1200); }
     wake();
   }
 
@@ -141,6 +143,39 @@ const Player = (() => {
     osd(`Subtitle size ${subSize}`);
     if (menu?.dataset.kind === 'subs') subsMenu();
   }
+  /* ---------- AI subtitles: made offline from the audio, appearing as each part is ready ---------- */
+  let aiJob = null, aiOff = null, aiSeen = 0;
+  async function startAi(translate) {
+    closeMenu();
+    try {
+      const st = await api.sttStart({ kind: 'video', id: ctx.id, s: ctx.season, e: ctx.episode, translate, startAt: T(), urgent: true });
+      if (!st.available) return osd('The offline AI isn\'t included in this version', 3000);
+      aiJob = { status: 'queued', pct: 0 };
+      osd(translate ? 'Translating the audio. English subtitles appear in a minute or two.' : 'Listening to the audio. Subtitles appear in a minute or two.', 4500);
+    } catch (e) { osd(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 3500); }
+  }
+  function watchAi() {
+    aiOff?.();
+    aiOff = api.onStt(async m => {
+      if (m.type !== 'job' || m.job.kind !== 'video' || !m.job.files?.includes(data.file)) return;
+      aiJob = m.job;
+      if (m.job.status === 'error') { osd(`AI subtitles stopped: ${m.job.error}`, 4000); return; }
+      if (m.job.status === 'downloading') return;
+      // a new part finished: reload the AI track
+      if (m.job.pct > aiSeen || m.job.status === 'done') {
+        aiSeen = m.job.pct;
+        const s = await api.aiSub(data.file); if (!s || !isOpen()) return;
+        const i = subs.findIndex(x => x.ai);
+        const wasOn = curSub === i || curSub < 0;
+        if (i >= 0) subs[i] = { ...subs[i], url: s.url }; else subs.push({ label: s.label, lang: 'en', ai: true, url: s.url });
+        const k = subs.findIndex(x => x.ai);
+        const keep = wasOn ? k : curSub;
+        curSub = keep; loadSubs();
+        if (m.job.status === 'done') osd('AI subtitles ready ✓', 2500);
+      }
+    });
+  }
+
   async function findOnline() {
     closeMenu(); osd('Searching OpenSubtitles…', 4000);
     try {
@@ -172,6 +207,10 @@ const Player = (() => {
       ${subs.map((s, i) => `<button class="opt ${i === curSub ? 'sel' : ''}" data-s="${i}">${icon('check')}<span>${esc(s.label)}</span></button>`).join('')}
       <button class="opt" data-a="online">${icon('search')}${subs.some(s => /downloaded/i.test(s.label)) ? 'Wrong or out of sync? Try another download' : 'Find subtitles online'}</button>
       <button class="opt" data-a="file">${icon('folder')}Load from file…</button>
+      <h4>Offline AI</h4>
+      ${aiJob && aiJob.status !== 'done' && aiJob.status !== 'error' ? `<div class="ai-prog"><span class="pl-spinner on"></span><span>${aiJob.status === 'downloading' ? 'Downloading the AI model (one time)…' : `Making subtitles from the audio… ${aiJob.pct || 0}%`}</span><button class="opt-x" data-a="ai-stop">Stop</button></div>`
+        : `<button class="opt" data-a="ai">${icon('sparkle')}Make subtitles from the audio</button>
+      <button class="opt" data-a="ai-tr">${icon('sparkle')}Translate the audio to English subtitles</button>`}
       <h4>Sync and size</h4>
       <div class="stepper"><span>Delay</span><div><button data-d="-0.5" aria-label="Earlier">−</button><output class="num">${subOffset > 0 ? '+' : ''}${subOffset.toFixed(1)}s</output><button data-d="0.5" aria-label="Later">+</button></div></div>
       <div class="stepper"><span>Size</span><div><button data-z="-2" aria-label="Smaller">−</button><output class="num">${subSize}</output><button data-z="2" aria-label="Bigger">+</button></div></div>`);
@@ -181,6 +220,8 @@ const Player = (() => {
       if (b.dataset.s !== undefined) { selectSub(+b.dataset.s); subsMenu(); }
       if (b.dataset.a === 'online') findOnline();
       if (b.dataset.a === 'file') loadFile();
+      if (b.dataset.a === 'ai' || b.dataset.a === 'ai-tr') startAi(b.dataset.a === 'ai-tr');
+      if (b.dataset.a === 'ai-stop' && aiJob) { api.sttCancel(aiJob.id); aiJob = null; subsMenu(); }
       if (b.dataset.d) shiftSubs(+b.dataset.d);
       if (b.dataset.z) sizeSubs(+b.dataset.z);
     };
@@ -434,6 +475,7 @@ const Player = (() => {
     api.stopConvert?.(); txs = null;
     clearTimeout(hideT); clearTimeout(nextT); clearTimeout(audioCheckT); clearTimeout(saveT); saveT = 0;
     removeEventListener('keydown', keys, true);
+    aiOff?.(); aiOff = null;
     if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
     closeMenu();
     if (hide) { L.hidden = true; L.innerHTML = ''; L.classList.remove('mini'); document.body.style.overflow = $('#detailLayer').hidden ? '' : 'hidden'; }

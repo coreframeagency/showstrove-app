@@ -167,14 +167,23 @@ ipcMain.handle('play', async (_e, { id, season, episode, playerId, skipSubs }) =
 
   const prog = store.data.progress[t.file];
   const start = prog && prog.pos > 30 && prog.pos < prog.dur * 0.95 ? prog.pos : 0;
+  // AI subtitles kept in Showtrove's own folder (when the video's folder was read-only)
+  const aiOwn = stt().aiSubFor(t.file);
+  if (aiOwn && !found.subs.some(s => s.path === aiOwn)) found.subs.push({ path: aiOwn, lang: 'en', ai: true, label: 'English · made by AI' });
+  // Nothing anywhere: make subtitles from the audio, offline, starting where you are
+  let aiStarted = false;
+  if (settings.aiAutoSubs && !skipSubs && !found.subs.length && !embGood && stt().available()) {
+    stt().enqueue({ id: 'v:' + t.file, kind: 'video', files: [t.file], title: t.label, translate: false, lang: 'auto', startAt: start, urgent: true });
+    aiStarted = true;
+  }
   store.data.lastPlayed = { ...(store.data.lastPlayed || {}), [id]: { season, episode, at: Date.now() } };
   store.save();
 
   if (playerId === 'builtin') {
     return {
-      mode: 'builtin', file: t.file, src: `cv://media/${enc(t.file)}`, title: t.label, start, next: t.next,
+      mode: 'builtin', file: t.file, src: `cv://media/${enc(t.file)}`, title: t.label, start, next: t.next, aiStarted,
       subs: (() => {
-        const files = found.subs.map(s => ({ label: s.label, lang: s.lang, url: `cv://sub/${enc(s.path)}` }));
+        const files = found.subs.map(s => ({ label: s.label, lang: s.lang, ai: !!s.ai, url: `cv://sub/${enc(s.path)}` }));
         const embSorted = [...emb].sort((a, b) => (a.forced - b.forced) || ((wantLangs.indexOf(a.lang) + 1 || 99) - (wantLangs.indexOf(b.lang) + 1 || 99)));
         return files.length ? [...files, ...embSorted] : [...embSorted, ...files];
       })()
@@ -258,6 +267,31 @@ ipcMain.handle('remote-stop', () => remote.stop());
 ipcMain.handle('remote-code', () => remote.newCode());
 ipcMain.handle('remote-qr', async () => { const i = remote.info(); return i.url ? require('qrcode').toDataURL(i.url, { margin: 1, width: 360, color: { dark: '#0b0d12', light: '#ffffff' } }) : null; });
 ipcMain.on('remote-state', (_e, np) => remote.setNowPlaying(np));
+// Offline AI: audiobook transcripts and subtitles made from the audio
+let sttInst = null;
+const stt = () => (sttInst ||= require('./transcribe').createTranscriber({
+  store, tx, ffmpegPath: tx.ffmpegPath, dataDir: path.dirname(store.file), appRoot: path.join(__dirname, '..', '..'),
+  send: (ch, d) => send(ch, d), fetchImpl: (u) => net.fetch(u)
+}));
+ipcMain.handle('stt-state', () => stt().state());
+ipcMain.handle('stt-model', (_e, q) => stt().downloadModel(q).then(() => stt().state()));
+ipcMain.handle('stt-cancel', (_e, id) => stt().cancel(id));
+ipcMain.handle('stt-start', (_e, o) => {
+  if (o.kind === 'video') {
+    const item = store.data.items[o.id]; if (!item) throw new Error('Not in library');
+    const t = resolveTarget(item, o.s, o.e);
+    return stt().enqueue({ id: 'v:' + t.file, kind: 'video', files: [t.file], title: t.label, translate: !!o.translate, lang: o.lang || 'auto', startAt: o.startAt || 0, urgent: !!o.urgent });
+  }
+  const files = (o.files || []).filter(f => store.data.audio?.files?.[f]);
+  if (!files.length) throw new Error('Book not found');
+  return stt().enqueue({ id: 'b:' + o.id, kind: 'book', files, title: o.title || 'Audiobook', lang: o.lang || 'auto' });
+});
+ipcMain.handle('stt-transcript', (_e, files) => Object.fromEntries((files || []).map(f => [f, stt().transcript(f)?.segments || null])));
+ipcMain.handle('stt-has', (_e, files) => (files || []).map(f => { const t = stt().transcript(f); return t ? { complete: !!t.complete, n: t.segments.length } : null; }));
+ipcMain.handle('ai-sub', async (_e, file) => {
+  const p = stt().aiSubFor(file) || (await subs.findLocalSubs(file)).find(s => s.ai)?.path;
+  return p ? { url: `cv://sub/${enc(p)}?v=${Date.now()}`, label: 'English · made by AI' } : null;
+});
 // Switch from Plex: copy what you've watched
 const plex = require('./plex');
 let plexServers = [];

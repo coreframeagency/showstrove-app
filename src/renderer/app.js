@@ -1059,6 +1059,14 @@ function openSettings(tab = 'general') {
           <label class="field"><span>Text size in the built-in player</span><select class="input" id="sSubSize">
             ${[[24, 'Small'], [30, 'Medium'], [38, 'Large'], [46, 'Extra large']].map(([v, l]) => `<option value="${v}" ${Math.abs(v - subSize) < 4 ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </section>
+        <section class="group"><h3>Offline AI subtitles</h3>
+          <p class="hint">Showtrove can listen to a video's audio and make subtitles on this PC, even with no internet. It can also translate other languages into English. The AI downloads once; after that it works offline.</p>
+          ${tog('sAiAuto', s.aiAutoSubs, 'Make subtitles with AI when none are found', 'Starts from where you are watching. Subtitles appear a part at a time')}
+          <label class="field"><span>AI quality</span><select class="input" id="sAiQ">
+            <option value="fast" ${sel('fast', s.aiQuality)}>Fast (148 MB download)</option><option value="best" ${sel('best', s.aiQuality)}>Best quality, slower (488 MB download)</option></select>
+            <small id="sAiStatus">Checking…</small></label>
+          <div id="sAiJobs"></div>
+        </section>
         <section class="group"><h3>OpenSubtitles account <em class="opt">· optional</em></h3><p class="hint">Free accounts get more subtitle downloads per day. Saved only on this PC.</p>
           <div class="two">
             <label class="field"><span>Username</span><input class="input" id="sOsUser" value="${esc(s.opensubtitlesUser)}" autocomplete="off"></label>
@@ -1082,6 +1090,7 @@ function openSettings(tab = 'general') {
               <small class="hint-s">A new code disconnects every phone that used the old one.</small>
             </div>
           </div>
+          <div class="tip-box" id="remoteNoWifi">${icon('phone')}<div><b>No Wi-Fi? No problem.</b><p class="hint-s">Turn on your phone's <b>hotspot</b> and connect this PC to it, or plug an Android phone in with a USB cable and turn on <b>USB tethering</b>. Then scan the code again. No internet is needed, and watching doesn't use your mobile data because the video goes straight from this PC to your phone.</p></div></div>
         </section>
       </div>
 
@@ -1126,6 +1135,18 @@ function openSettings(tab = 'general') {
   $('#sPin').onclick = async () => { const { set } = await api.pinStatus(); closeModal(); await pinFlow(set ? 'change' : 'create'); };
   $$('[data-fix]', m).forEach(b => b.onclick = () => { const it = byId(b.dataset.fix); closeModal(); if (it) openFixMatch(it); });
   $$('.skip-row [data-reveal]', m).forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); api.showInFolder(b.dataset.reveal); });
+  // Offline AI status + running jobs
+  const paintAi = async () => {
+    const st = await api.sttState().catch(() => null); const el = $('#sAiStatus', m); if (!el || !st) return;
+    if (!st.available) { el.textContent = 'Not included in this version.'; return; }
+    const q = $('#sAiQ', m).value, mm = st.models[q];
+    el.innerHTML = mm.ready ? `<span style="color:var(--ok)">Downloaded ✓</span> Works offline.` : `Not downloaded yet. It downloads the first time you use it, or <a data-aidl="${q}">download now</a>.`;
+    const dl = $('[data-aidl]', el); if (dl) dl.onclick = async () => { el.textContent = 'Downloading…'; try { await api.sttModel(q); } catch (e) { toast(cleanErr(e)); } paintAi(); };
+    $('#sAiJobs', m).innerHTML = st.jobs.filter(j => j.status !== 'done').map(j => `<div class="ai-job">${icon('sparkle')}<span><b>${esc(j.title)}</b><small>${j.status === 'downloading' ? 'Downloading the AI model' : j.status === 'queued' ? 'Waiting' : j.status === 'error' ? esc(j.error) : `${j.pct}%`}</small></span><button class="btn quiet sm" data-aistop="${esc(j.id)}">Stop</button></div>`).join('');
+    $$('[data-aistop]', m).forEach(b => b.onclick = async () => { await api.sttCancel(b.dataset.aistop); paintAi(); });
+  };
+  paintAi(); $('#sAiQ').onchange = paintAi;
+  const offStt = api.onStt(mm => { if (!$('#sAiStatus')) return offStt?.(); if (mm.type === 'model') { const el = $('#sAiStatus'); el.textContent = `Downloading… ${Math.round(mm.got / mm.total * 100)}%`; if (mm.done) paintAi(); } else paintAi(); });
   $('#sPlex').onclick = () => { closeModal(); setTimeout(openPlexImport, 200); };
   // Phone and devices
   const paintRemote = async (inf) => {
@@ -1134,7 +1155,8 @@ function openSettings(tab = 'general') {
     $('#sRemote', m).checked = inf.enabled;
     box.hidden = !inf.running;
     if (!inf.running) return;
-    $('#remoteUrl', m).textContent = inf.url || 'No Wi-Fi network found on this PC';
+    $('#remoteUrl', m).textContent = inf.url || 'No network yet. See the tip below';
+    $('#remoteQr', m).style.opacity = inf.url ? '' : '.25';
     $('#remoteState', m).innerHTML = inf.phoneConnected ? `<span style="color:var(--ok)">● A device is connected</span>` : '';
     const q = await api.remoteQr(); $('#remoteQr', m).innerHTML = q ? `<img src="${q}" alt="QR code to open Showtrove on your phone">` : '';
   };
@@ -1156,7 +1178,7 @@ function openSettings(tab = 'general') {
     try { localStorage.setItem('cv-subsize', $('#sSubSize').value); } catch { /* ignore */ }
     const st = await api.saveSettings({
       autoHideAdult: $('#sAutoHide').checked, startView: $('#sStart').value, screensaverMinutes: +$('#sSaver').value, heroAutoplay: $('#sHeroAuto').checked, heroSpeed: +$('#sHeroSpeed').value,
-      reduceMotion: $('#sReduce').checked, spoilerShield: $('#sSpoil').checked, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked,
+      reduceMotion: $('#sReduce').checked, spoilerShield: $('#sSpoil').checked, aiAutoSubs: $('#sAiAuto').checked, aiQuality: $('#sAiQ').value, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked,
       tmdbKey: tm, omdbKey: $('#sOmdb').value.trim(), fanartKey: $('#sFanart').value.trim(), subdlKey: $('#sSubdl').value.trim(),
       opensubtitlesKey: $('#sOsKey').value.trim(), opensubtitlesUser: $('#sOsUser').value.trim(), opensubtitlesPass: $('#sOsPass').value,
       subtitleLanguages: $('#sLangs').value.toLowerCase().replace(/[^a-z,-]/g, '') || 'en', autoSubtitles: $('#sAutoSub').checked,

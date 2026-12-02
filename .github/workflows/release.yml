@@ -32,6 +32,27 @@ jobs:
           OPENSUBTITLES_KEY: ${{ secrets.OPENSUBTITLES_KEY }}
         run: |
           node -e "const k={};for(const n of ['TMDB_KEY','OMDB_KEY','FANART_KEY','SUBDL_KEY','OPENSUBTITLES_KEY'])if(process.env[n])k[n]=process.env[n].trim();require('fs').writeFileSync('src/main/keys.json',JSON.stringify(k));console.log('Built-in keys:',Object.keys(k).join(', ')||'none')"
+      # Offline AI (speech to text): the official whisper.cpp Windows build, bundled into the app
+      - name: Get offline AI engine
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } https://api.github.com/repos/ggml-org/whisper.cpp/releases/latest
+          $asset = $rel.assets | Where-Object { $_.name -eq 'whisper-bin-x64.zip' } | Select-Object -First 1
+          if (-not $asset) { throw "whisper-bin-x64.zip not found in $($rel.tag_name)" }
+          Write-Host "whisper.cpp $($rel.tag_name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile whisper.zip
+          Expand-Archive whisper.zip -DestinationPath whisper-x
+          $cli = Get-ChildItem whisper-x -Recurse -Filter whisper-cli.exe | Select-Object -First 1
+          if (-not $cli) { throw 'whisper-cli.exe missing from the zip' }
+          New-Item -ItemType Directory -Force vendor/whisper | Out-Null
+          Copy-Item "$($cli.DirectoryName)\*" vendor/whisper -Recurse
+          Get-ChildItem vendor/whisper | Format-Table Name, Length
+          Invoke-WebRequest "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$($rel.tag_name)/samples/jfk.wav" -OutFile jfk.wav
+      - name: Test offline AI on real speech
+        shell: bash
+        run: node test/stt-smoke.js jfk.wav
       - run: npx electron-builder --win nsis --x64 --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
