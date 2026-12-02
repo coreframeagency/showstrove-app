@@ -27,7 +27,8 @@ let win, store, stopWatching = () => {};
 const enc = p => Buffer.from(p, 'utf8').toString('base64url');
 const dec = s => Buffer.from(s, 'base64url').toString('utf8');
 
-const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/webm', '.mov': 'video/mp4', '.ogv': 'video/ogg', '.jpg': 'image/jpeg', '.png': 'image/png' };
+const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/webm', '.mov': 'video/mp4', '.ogv': 'video/ogg', '.jpg': 'image/jpeg', '.png': 'image/png',
+  '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.m4b': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.weba': 'audio/webm', '.alac': 'audio/mp4' };
 
 // cv://img/<file>   cached poster/cast/backdrop images
 // cv://media/<b64>  video streaming with seek (HTTP range) support
@@ -245,6 +246,27 @@ ipcMain.handle('save-progress', (_e, { file, pos, dur }) => {
 // ---------- Library ----------
 ipcMain.handle('get-state', () => stateForUi());
 // Profiles, storage, tidy files
+// Music and audiobooks
+const audio = require('./audio');
+const scanAudioNow = () => audio.scanAudio(store, p => send('audio-progress', p)).then(st => { send('audio', st); return st; });
+ipcMain.handle('audio-state', () => audio.audioState(store));
+ipcMain.handle('rescan-audio', () => scanAudioNow());
+ipcMain.handle('add-audio-folder', async (_e, kind) => {
+  const r = await dialog.showOpenDialog(win, { title: kind === 'books' ? 'Choose your audiobooks folder' : 'Choose your music folder', properties: ['openDirectory', 'multiSelections'] });
+  if (r.canceled) return audio.audioState(store);
+  store.data.audioFolders ||= [];
+  for (const f of r.filePaths) if (!store.data.audioFolders.some(x => x.path === f)) store.data.audioFolders.push({ path: f, kind: kind === 'books' ? 'books' : 'music' });
+  store.save();
+  return scanAudioNow();
+});
+ipcMain.handle('remove-audio-folder', (_e, p) => { store.data.audioFolders = (store.data.audioFolders || []).filter(f => f.path !== p); return scanAudioNow(); });
+ipcMain.handle('book-progress', (_e, { id, file, pos, speed, done }) => {
+  store.data.bookProgress ||= {};
+  store.data.bookProgress[id] = { file, pos, speed, done: !!done, at: Date.now() };
+  store.save();
+});
+ipcMain.handle('audio-played', (_e, key) => { store.data.audioRecent ||= {}; store.data.audioRecent[key] = Date.now(); store.save(); });
+ipcMain.handle('chapters', async (_e, file) => (await tx.probe(file).catch(() => null))?.chapters || []);
 ipcMain.handle('switch-profile', (_e, id) => { feat.switchProfile(store, id); return stateForUi(); });
 ipcMain.handle('save-profile', (_e, p) => { feat.saveProfile(store, p); return stateForUi(); });
 ipcMain.handle('remove-profile', (_e, id) => { feat.removeProfile(store, id); return stateForUi(); });
@@ -252,7 +274,7 @@ ipcMain.handle('storage-report', () => feat.storageReport(store));
 ipcMain.handle('tidy-plan', (_e, ids) => feat.tidyPlan(store, ids));
 ipcMain.handle('tidy-apply', async (_e, moves) => { stopWatching(); const r = await feat.tidyApply(store, moves); restartWatchers(); await rescan(); return { ...r, state: stateForUi() }; });
 ipcMain.handle('tidy-undo', async () => { stopWatching(); const r = await feat.tidyUndo(store); restartWatchers(); await rescan(); return { ...r, state: stateForUi() }; });
-ipcMain.handle('rescan', () => rescan());
+ipcMain.handle('rescan', () => { scanAudioNow().catch(() => {}); return rescan(); });
 ipcMain.handle('add-folder', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose a folder with movies or TV shows', properties: ['openDirectory', 'multiSelections'] });
   if (r.canceled) return stateForUi();
@@ -364,6 +386,7 @@ app.whenReady().then(async () => {
   store = new Store(process.env.SHOWTROVE_DATA || app.getPath('userData'));
   feat.ensureProfiles(store);
   registerProtocol();
+  setTimeout(() => scanAudioNow().catch(() => {}), 2500);
   createWindow();
   restartWatchers();
   win.webContents.once('did-finish-load', () => rescan());

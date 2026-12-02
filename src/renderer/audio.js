@@ -1,0 +1,564 @@
+/* Music and audiobooks: library views, album and book pages, the floating now-playing bar and full-screen player. */
+/* global $, $$, esc, icon, img, html, fmtTime, hueOf, ambientFrom, toast, api, S, go, render, bindCommon, Player, reduceMotion */
+
+const A = {
+  tracks: [], folders: [], bookProgress: {}, audioRecent: {}, loaded: false, scanning: null,
+  musicTab: 'albums', album: null, artist: null, book: null
+};
+
+/* ================= Library model ================= */
+const albumKey = t => `${(t.albumArtist || t.artist || 'Unknown artist').toLowerCase()}|${(t.album || 'Unknown album').toLowerCase()}`;
+const byTrack = (a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 999) - (b.track || 999) || a.path.localeCompare(b.path);
+let cache = null;
+function model() {
+  if (cache) return cache;
+  const albums = new Map(), artists = new Map(), books = new Map();
+  for (const t of A.tracks) {
+    if (t.kind === 'books') {
+      const single = /\.m4b$/i.test(t.path);
+      const id = 'b:' + (single ? t.path : t.path.replace(/[\\/][^\\/]+$/, ''));
+      const b = books.get(id) || { id, files: [], title: null, author: null, narrator: null, cover: null, duration: 0, addedAt: 0 };
+      b.files.push(t);
+      b.title ||= t.album || (single ? t.title : t.path.split(/[\\/]/).slice(-2, -1)[0]);
+      b.author ||= t.albumArtist || t.artist;
+      b.narrator ||= t.composer;
+      b.cover ||= t.cover;
+      b.duration += t.duration || 0;
+      b.addedAt = Math.max(b.addedAt, t.addedAt || 0);
+      books.set(id, b);
+      continue;
+    }
+    const k = albumKey(t);
+    const al = albums.get(k) || { key: k, title: t.album || 'Unknown album', artist: t.albumArtist || t.artist || 'Unknown artist', year: null, genre: null, cover: null, tracks: [], duration: 0, addedAt: 0 };
+    al.tracks.push(t);
+    al.year ||= t.year; al.genre ||= t.genre; al.cover ||= t.cover;
+    al.duration += t.duration || 0;
+    al.addedAt = Math.max(al.addedAt, t.addedAt || 0);
+    albums.set(k, al);
+  }
+  for (const al of albums.values()) {
+    al.tracks.sort(byTrack);
+    const ar = artists.get(al.artist.toLowerCase()) || { name: al.artist, albums: [], cover: null, count: 0 };
+    ar.albums.push(al); ar.cover ||= al.cover; ar.count += al.tracks.length;
+    artists.set(al.artist.toLowerCase(), ar);
+  }
+  for (const b of books.values()) b.files.sort(byTrack);
+  const sortT = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+  cache = {
+    albums: [...albums.values()].sort(sortT),
+    artists: [...artists.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
+    books: [...books.values()].sort(sortT),
+    songs: A.tracks.filter(t => t.kind !== 'books').sort((a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base' }))
+  };
+  return cache;
+}
+const findAlbum = k => model().albums.find(a => a.key === k);
+const findBook = id => model().books.find(b => b.id === id);
+
+/* ================= Small pieces ================= */
+const fmtLen = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} hr${m ? ` ${m} min` : ''}` : `${Math.max(1, m)} min`; };
+function artHtml(cover, seed, glyph = 'note') {
+  return cover ? `<img src="${img(cover)}" alt="" loading="lazy" decoding="async">`
+    : `<span class="art-fallback" style="--h:${hueOf(seed || '')}">${icon(glyph)}</span>`;
+}
+function albumCard(al, i) {
+  return `<button class="acard" data-album="${esc(al.key)}" style="--i:${i}" aria-label="${esc(al.title)} by ${esc(al.artist)}">
+    <span class="aart">${artHtml(al.cover, al.title)}<span class="aplay" data-aplay="${esc(al.key)}" role="button" aria-label="Play ${esc(al.title)}">${icon('play')}</span></span>
+    <b>${esc(al.title)}</b><small>${esc(al.artist)}</small></button>`;
+}
+function bookCard(b, i) {
+  const p = A.bookProgress[b.id];
+  const frac = bookFrac(b);
+  return `<button class="acard book" data-book="${esc(b.id)}" style="--i:${i}" aria-label="${esc(b.title)}">
+    <span class="aart">${artHtml(b.cover, b.title, 'book')}<span class="aplay" data-bplay="${esc(b.id)}" role="button" aria-label="Listen to ${esc(b.title)}">${icon('play')}</span>
+      ${p?.done ? `<span class="bdone">${icon('check')}</span>` : frac > 0.005 ? `<span class="progress"><i style="transform:scaleX(${frac})"></i></span>` : ''}</span>
+    <b>${esc(b.title)}</b><small>${esc(b.author || 'Unknown author')}</small></button>`;
+}
+function bookFrac(b) {
+  const p = A.bookProgress[b.id]; if (!p || !b.duration) return 0;
+  if (p.done) return 1;
+  let t = 0; for (const f of b.files) { if (f.path === p.file) { t += p.pos || 0; break; } t += f.duration || 0; }
+  return Math.min(1, t / b.duration);
+}
+const row = (title, inner, extra = '') => `<section class="arow"><div class="row-head"><h2 class="row-title">${title}</h2>${extra}</div><div class="arow-track">${inner}</div></section>`;
+function emptyAudio(kind) {
+  const books = kind === 'books';
+  return `<div class="audio-empty">
+    <div class="ae-art">${icon(books ? 'book' : 'note')}</div>
+    <h1>${books ? 'Your audiobooks, beautifully kept' : 'All your music in one place'}</h1>
+    <p>${books ? 'Point Showtrove at the folder with your audiobooks. It remembers where you stopped in every book, with chapters, speed and a sleep timer.' : 'Point Showtrove at your music folder. Albums, artists and covers are read straight from your files, no account needed.'}</p>
+    <button class="btn primary" data-aadd="${books ? 'books' : 'music'}">${icon('folder')}Add ${books ? 'audiobooks' : 'music'} folder</button>
+  </div>`;
+}
+
+/* ================= Views ================= */
+function musicHtml() {
+  const m = model();
+  if (A.album) return albumPageHtml(findAlbum(A.album));
+  if (!m.albums.length) return scanningNote() + emptyAudio('music');
+  const tabs = [['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Songs']];
+  const head = `<div class="page-head"><h1>Music</h1><span class="count">${m.albums.length} albums · ${m.songs.length} songs</span>
+    <span class="ph-actions"><button class="btn primary sm" data-ashuffle>${icon('shuffle')}Shuffle all</button></span></div>
+    <div class="toolbar"><div class="chips" role="tablist">${tabs.map(([k, l]) => `<button class="chip" data-mtab="${k}" aria-pressed="${A.musicTab === k}">${l}</button>`).join('')}</div>
+    ${A.artist ? `<button class="chip" data-artist-clear aria-pressed="true">${icon('x')}${esc(A.artist)}</button>` : ''}</div>`;
+  let body = '';
+  if (A.musicTab === 'albums') {
+    const list = A.artist ? m.albums.filter(a => a.artist === A.artist) : m.albums;
+    if (!A.artist) {
+      const recent = m.albums.filter(a => A.audioRecent[a.key]).sort((a, b) => A.audioRecent[b.key] - A.audioRecent[a.key]).slice(0, 14);
+      const fresh = [...m.albums].sort((a, b) => b.addedAt - a.addedAt).slice(0, 14);
+      if (recent.length) body += row('Recently played', recent.map(albumCard).join(''));
+      if (m.albums.length > 8) body += row('Recently added', fresh.map(albumCard).join(''));
+      body += `<h2 class="row-title grid-title">All albums</h2>`;
+    }
+    body += `<div class="agrid">${list.map(albumCard).join('')}</div>`;
+  } else if (A.musicTab === 'artists') {
+    body = `<div class="agrid artists">${m.artists.map((ar, i) => `<button class="arcard" data-artist="${esc(ar.name)}" style="--i:${i}">
+      <span class="arart">${artHtml(ar.cover, ar.name, 'mic')}</span><b>${esc(ar.name)}</b><small>${ar.albums.length} album${ar.albums.length > 1 ? 's' : ''} · ${ar.count} songs</small></button>`).join('')}</div>`;
+  } else {
+    body = `<div class="songs">${songRows(m.songs.slice(0, 1500), true)}</div>`;
+  }
+  return `<div class="page audio-page">${scanningNote()}${head}${body}</div>`;
+}
+function songRows(list, showAlbum) {
+  return list.map((t, i) => `<button class="song ${AP.current?.path === t.path ? 'on' : ''}" data-song="${esc(t.path)}" style="--i:${Math.min(i, 30)}">
+    <span class="s-n num">${showAlbum ? `<span class="s-art">${t.cover ? `<img src="${img(t.cover)}" alt="" loading="lazy">` : ''}</span>` : (t.track || i + 1)}</span>
+    <span class="s-t"><b>${esc(t.title)}</b>${showAlbum || (t.artist && t.artist !== t.albumArtist) ? `<small>${esc(t.artist || '')}</small>` : ''}</span>
+    ${showAlbum ? `<span class="s-al">${esc(t.album || '')}</span>` : ''}
+    <span class="s-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="s-d num">${fmtTime(t.duration)}</span></button>`).join('');
+}
+function albumPageHtml(al) {
+  if (!al) { A.album = null; return musicHtml(); }
+  const more = model().albums.filter(a => a.artist === al.artist && a.key !== al.key);
+  return `<div class="page audio-page album-page" style="--amb:${A.amb || 'oklch(0.4 0.05 260)'}">
+    <div class="album-glow" aria-hidden="true"></div>
+    <button class="btn quiet sm back" data-aback>${icon('left')}Music</button>
+    <div class="album-hero">
+      <div class="album-cover">${artHtml(al.cover, al.title)}</div>
+      <div class="album-info">
+        <small class="kicker">Album</small>
+        <h1>${esc(al.title)}</h1>
+        <button class="album-artist" data-artist="${esc(al.artist)}">${esc(al.artist)}</button>
+        <p class="hint">${[al.genre, al.year, `${al.tracks.length} song${al.tracks.length > 1 ? 's' : ''}`, fmtLen(al.duration)].filter(Boolean).map(esc).join(' · ')}</p>
+        <div class="album-actions"><button class="btn primary" data-aplay="${esc(al.key)}">${icon('play')}Play</button><button class="btn ghost" data-ashuffle="${esc(al.key)}">${icon('shuffle')}Shuffle</button></div>
+      </div>
+    </div>
+    <div class="songs album-songs">${songRows(al.tracks, false)}</div>
+    ${more.length ? row(`More by ${esc(al.artist)}`, more.map(albumCard).join('')) : ''}
+  </div>`;
+}
+
+function booksHtml() {
+  const m = model();
+  if (A.book) return bookPageHtml(findBook(A.book));
+  if (!m.books.length) return scanningNote() + emptyAudio('books');
+  const going = m.books.filter(b => A.bookProgress[b.id] && !A.bookProgress[b.id].done).sort((a, b) => A.bookProgress[b.id].at - A.bookProgress[a.id].at);
+  const cont = going.slice(0, 6).map((b, i) => {
+    const frac = bookFrac(b), left = b.duration * (1 - frac);
+    return `<button class="bcont" data-bplay="${esc(b.id)}" style="--i:${i}">
+      <span class="bc-art">${artHtml(b.cover, b.title, 'book')}</span>
+      <span class="bc-t"><small>Continue listening</small><b>${esc(b.title)}</b><span>${esc(b.author || '')}</span>
+        <span class="bc-bar"><i style="transform:scaleX(${frac})"></i></span><em>${fmtLen(left)} left</em></span>
+      <span class="bc-play">${icon('play')}</span></button>`;
+  }).join('');
+  return `<div class="page audio-page">${scanningNote()}
+    <div class="page-head"><h1>Audiobooks</h1><span class="count">${m.books.length} book${m.books.length > 1 ? 's' : ''}</span></div>
+    ${cont ? `<div class="bcont-grid">${cont}</div>` : ''}
+    <h2 class="row-title grid-title">Library</h2>
+    <div class="agrid">${m.books.map(bookCard).join('')}</div></div>`;
+}
+function bookPageHtml(b) {
+  if (!b) { A.book = null; return booksHtml(); }
+  const p = A.bookProgress[b.id];
+  const frac = bookFrac(b);
+  const chapters = A.chapters?.[b.id];
+  const list = b.files.length > 1
+    ? b.files.map((f, i) => ({ title: f.title || `Part ${i + 1}`, file: f.path, start: 0, dur: f.duration }))
+    : (chapters?.length ? chapters.map(c => ({ title: c.title, file: b.files[0].path, start: c.start, dur: c.end - c.start })) : null);
+  const curFile = p?.file, curPos = p?.pos || 0;
+  return `<div class="page audio-page album-page book-page" style="--amb:${A.amb || 'oklch(0.4 0.05 260)'}">
+    <div class="album-glow" aria-hidden="true"></div>
+    <button class="btn quiet sm back" data-aback>${icon('left')}Audiobooks</button>
+    <div class="album-hero">
+      <div class="album-cover book">${artHtml(b.cover, b.title, 'book')}</div>
+      <div class="album-info">
+        <small class="kicker">Audiobook</small>
+        <h1>${esc(b.title)}</h1>
+        <p class="by">${esc(b.author || 'Unknown author')}${b.narrator ? `<span> · Narrated by ${esc(b.narrator)}</span>` : ''}</p>
+        <p class="hint">${fmtLen(b.duration)}${list ? ` · ${list.length} ${b.files.length > 1 ? 'parts' : 'chapters'}` : ''}</p>
+        ${frac > 0.003 && !p?.done ? `<div class="book-prog"><span class="bc-bar"><i style="transform:scaleX(${frac})"></i></span><small>${Math.round(frac * 100)}% · ${fmtLen(b.duration * (1 - frac))} left</small></div>` : ''}
+        <div class="album-actions"><button class="btn primary" data-bplay="${esc(b.id)}">${icon('play')}${p && !p.done && frac > 0.003 ? 'Resume' : p?.done ? 'Listen again' : 'Start listening'}</button>
+          ${p ? `<button class="btn ghost" data-brestart="${esc(b.id)}">${icon('refresh')}From the start</button>` : ''}</div>
+      </div>
+    </div>
+    ${list ? `<h2 class="row-title grid-title">${b.files.length > 1 ? 'Parts' : 'Chapters'}</h2><div class="songs chapters">${list.map((c, i) => {
+      const on = c.file === curFile && curPos >= c.start && curPos < c.start + c.dur;
+      return `<button class="song ${on ? 'on' : ''}" data-bch="${i}"><span class="s-n num">${i + 1}</span><span class="s-t"><b>${esc(c.title)}</b></span><span class="s-eq" aria-hidden="true"><i></i><i></i><i></i></span><span class="s-d num">${fmtTime(c.dur)}</span></button>`;
+    }).join('')}</div>` : ''}
+  </div>`;
+}
+function scanningNote() {
+  return A.scanning ? `<div class="scan-note"><span class="pl-spinner on"></span>Reading your files… ${A.scanning.done} of ${A.scanning.total}</div>` : '';
+}
+
+/* ================= Binding ================= */
+function audioView() {
+  if (!A.loaded) { loadAudio(); return `<div class="page audio-page"></div>`; }
+  return S.view === 'books' ? booksHtml() : musicHtml();
+}
+function bindAudio(main) {
+  $$('[data-aadd]', main).forEach(b => b.onclick = async () => { setAudio(await api.addAudioFolder(b.dataset.aadd)); });
+  $$('[data-mtab]', main).forEach(b => b.onclick = () => { A.musicTab = b.dataset.mtab; if (A.musicTab !== 'albums') A.artist = null; rerender(); });
+  $$('[data-artist-clear]', main).forEach(b => b.onclick = () => { A.artist = null; rerender(); });
+  $$('[data-artist]', main).forEach(b => b.onclick = () => { A.artist = b.dataset.artist; A.album = null; A.musicTab = 'albums'; rerender(true); });
+  $$('[data-album]', main).forEach(b => b.onclick = e => { if (e.target.closest('[data-aplay]')) return; openAlbum(b.dataset.album); });
+  $$('[data-book]', main).forEach(b => b.onclick = e => { if (e.target.closest('[data-bplay]')) return; openBook(b.dataset.book); });
+  $$('[data-aplay]', main).forEach(b => b.onclick = e => { e.stopPropagation(); const al = findAlbum(b.dataset.aplay); if (al) AP.playList(al.tracks, 0, { albumKey: al.key }); });
+  $$('[data-ashuffle]', main).forEach(b => b.onclick = () => {
+    const al = b.dataset.ashuffle ? findAlbum(b.dataset.ashuffle) : null;
+    const list = al ? al.tracks : model().songs;
+    if (list.length) AP.playList(shuffleArr(list), 0, { albumKey: al?.key, shuffled: true });
+  });
+  $$('[data-bplay]', main).forEach(b => b.onclick = e => { e.stopPropagation(); const bk = findBook(b.dataset.bplay); if (bk) AP.playBook(bk); });
+  $$('[data-brestart]', main).forEach(b => b.onclick = () => { const bk = findBook(b.dataset.brestart); if (bk) AP.playBook(bk, { file: bk.files[0].path, pos: 0 }); });
+  $$('[data-bch]', main).forEach(b => b.onclick = () => {
+    const bk = findBook(A.book); const i = +b.dataset.bch;
+    if (bk.files.length > 1) AP.playBook(bk, { file: bk.files[i].path, pos: 0 });
+    else AP.playBook(bk, { file: bk.files[0].path, pos: A.chapters[bk.id][i].start });
+  });
+  $$('[data-aback]', main).forEach(b => b.onclick = () => { A.album = null; A.book = null; rerender(true); });
+  const songs = $$('[data-song]', main);
+  songs.forEach(b => b.onclick = () => {
+    const list = songs.map(x => A.tracks.find(t => t.path === x.dataset.song)).filter(Boolean);
+    AP.playList(list, songs.indexOf(b), { albumKey: A.album });
+  });
+}
+function rerender(top = false) {
+  const main = $('#main');
+  if (S.view !== 'music' && S.view !== 'books') return;
+  const y = scrollY;
+  main.innerHTML = audioView();
+  bindAudio(main); bindCommon?.(main);
+  window.scrollTo(0, top ? 0 : y);
+}
+async function openAlbum(key) {
+  A.album = key; A.amb = null; rerender(true);
+  const al = findAlbum(key);
+  if (al?.cover) { const c = await ambientFrom(al.cover).catch(() => null); if (c && A.album === key) { $('.album-page')?.style.setProperty('--amb', c); A.amb = c; } }
+}
+async function openBook(id) {
+  A.book = id; A.amb = null; rerender(true);
+  const b = findBook(id);
+  if (b?.cover) ambientFrom(b.cover).then(c => { if (c && A.book === id) { $('.album-page')?.style.setProperty('--amb', c); A.amb = c; } }).catch(() => {});
+  if (b && b.files.length === 1 && !(A.chapters ||= {})[id]) {
+    A.chapters[id] = await api.chapters(b.files[0].path).catch(() => []);
+    if (A.book === id && A.chapters[id].length) rerender();
+  }
+}
+const shuffleArr = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+
+function setAudio(st) {
+  if (!st) return;
+  Object.assign(A, { tracks: st.tracks, folders: st.folders, bookProgress: st.bookProgress || {}, audioRecent: st.audioRecent || {}, loaded: true });
+  cache = null;
+  rerender();
+}
+let loading = null;
+function loadAudio() { loading ||= api.audioState().then(setAudio).finally(() => { loading = null; }); }
+api.onAudio(st => { A.scanning = null; setAudio(st); });
+api.onAudioProgress(p => {
+  A.scanning = p.done < p.total ? p : null;
+  const n = $('.scan-note'); if (n) n.lastChild.textContent = `Reading your files… ${p.done} of ${p.total}`; else if (A.scanning && A.loaded) rerender();
+});
+
+/* ================= Audio engine ================= */
+const AP = (() => {
+  const el = new Audio();
+  el.preload = 'auto';
+  let queue = [], idx = -1, ctx = {}, repeat = 'off', saveT = 0, sleepT = 0, sleepEnd = 0, sleepChapter = false;
+  const src = p => `cv://media/${btoa(unescape(encodeURIComponent(p))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+  try { el.volume = +(localStorage.getItem('st-avol') ?? 0.9); } catch { /* ignore */ }
+
+  function load(i, at = 0, play = true) {
+    idx = i;
+    const t = queue[idx]; if (!t) return;
+    el.src = src(t.path);
+    el.playbackRate = ctx.book ? (ctx.speed || 1) : 1;
+    el.defaultPlaybackRate = el.playbackRate;
+    const seek = () => { if (at > 0) el.currentTime = at; el.removeEventListener('loadedmetadata', seek); };
+    el.addEventListener('loadedmetadata', seek);
+    if (play) el.play().catch(() => {});
+    session(); bar(); highlight();
+  }
+  function playList(list, start = 0, opts = {}) {
+    if (!list.length) return;
+    if (Player.isOpen?.() && !Player.isMini?.()) Player.close();
+    queue = list.slice(); ctx = { albumKey: opts.albumKey || null, shuffled: !!opts.shuffled };
+    load(start);
+    const key = opts.albumKey || albumKey(list[start]);
+    api.audioPlayed(key); A.audioRecent[key] = Date.now();
+  }
+  function playBook(b, from = null) {
+    if (Player.isOpen?.() && !Player.isMini?.()) Player.close();
+    const p = from || A.bookProgress[b.id];
+    queue = b.files.slice();
+    let speed = 1; try { speed = +(localStorage.getItem('st-bspeed') || 1); } catch { /* ignore */ }
+    ctx = { book: b.id, title: b.title, author: b.author, cover: b.cover, speed: A.bookProgress[b.id]?.speed || speed };
+    let i = p?.file ? Math.max(0, queue.findIndex(f => f.path === p.file)) : 0;
+    let at = p && !p.done ? Math.max(0, (p.pos || 0) - 5) : 0; // a few seconds back so you know where you are
+    if (p?.done && !from) { i = 0; at = 0; }
+    load(i, at);
+    if (b.files.length === 1 && !(A.chapters ||= {})[b.id]) api.chapters(b.files[0].path).then(c => { A.chapters[b.id] = c; bar(); }).catch(() => {});
+  }
+  const cur = () => queue[idx];
+  function next(auto = false) {
+    if (ctx.book) { if (idx + 1 < queue.length) load(idx + 1); else finishBook(); return; }
+    if (auto && repeat === 'one') return load(idx);
+    if (idx + 1 < queue.length) load(idx + 1);
+    else if (repeat === 'all' || !auto) load(0, 0, repeat === 'all' || !auto);
+    else { el.pause(); bar(); }
+  }
+  function prev() {
+    if (el.currentTime > 4 || idx === 0) { el.currentTime = 0; return; }
+    load(idx - 1);
+  }
+  function finishBook() {
+    el.pause();
+    api.bookProgress({ id: ctx.book, file: cur()?.path, pos: 0, speed: ctx.speed, done: true });
+    A.bookProgress[ctx.book] = { done: true, at: Date.now() };
+    toast(`Finished “${ctx.title}”`, 'ok');
+    bar(); if (S.view === 'books') rerender();
+  }
+  function saveBook(force = false) {
+    if (!ctx.book || !cur()) return;
+    if (!force && saveT && Date.now() - saveT < 5000) return;
+    saveT = Date.now();
+    const o = { id: ctx.book, file: cur().path, pos: el.currentTime || 0, speed: ctx.speed };
+    A.bookProgress[ctx.book] = { ...o, at: Date.now() };
+    api.bookProgress(o);
+  }
+  el.addEventListener('timeupdate', () => { tick(); saveBook(); checkSleep(); });
+  el.addEventListener('pause', () => { saveBook(true); bar(); });
+  el.addEventListener('play', () => { bar(); });
+  el.addEventListener('ended', () => next(true));
+  el.addEventListener('error', () => { if (cur()) { toast(`Can't play “${cur().title}”. Skipping.`); setTimeout(() => next(true), 600); } });
+
+  /* chapters of the current book (multi-file books: each file is a part) */
+  function chapterList() {
+    if (!ctx.book) return null;
+    if (queue.length > 1) { let t = 0; return queue.map((f, i) => { const c = { i, title: f.title, file: f.path, start: 0, dur: f.duration, abs: t }; t += f.duration || 0; return c; }); }
+    return (A.chapters?.[ctx.book] || []).map((c, i) => ({ i, title: c.title, file: queue[0].path, start: c.start, dur: c.end - c.start }));
+  }
+  function currentChapter() {
+    const list = chapterList(); if (!list?.length) return null;
+    if (queue.length > 1) return list[idx];
+    const t = el.currentTime; return list.find(c => t >= c.start && t < c.start + c.dur) || list[list.length - 1];
+  }
+
+  /* sleep timer */
+  function setSleep(min) {
+    clearTimeout(sleepT); sleepEnd = 0; sleepChapter = false;
+    if (min === 'chapter') { sleepChapter = currentChapter()?.i ?? null; toast('Stops at the end of this chapter'); }
+    else if (min) { sleepEnd = Date.now() + min * 60000; sleepT = setTimeout(() => fadeOut(), min * 60000); toast(`Sleep timer: ${min} minutes`); }
+    else toast('Sleep timer off');
+    bar();
+  }
+  function checkSleep() {
+    if (sleepChapter === false || sleepChapter === null) return;
+    const c = currentChapter();
+    if (c && c.i !== sleepChapter) { sleepChapter = false; fadeOut(); }
+  }
+  function fadeOut() {
+    const v0 = el.volume; let n = 0;
+    const t = setInterval(() => { n++; el.volume = Math.max(0, v0 * (1 - n / 20)); if (n >= 20) { clearInterval(t); el.pause(); el.volume = v0; sleepEnd = 0; bar(); } }, 150);
+  }
+
+  /* media keys + Windows media overlay */
+  function session() {
+    if (!('mediaSession' in navigator)) return;
+    const t = cur(); if (!t) return;
+    const cover = ctx.book ? ctx.cover : t.cover;
+    const meta = art => {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: ctx.book ? (currentChapter()?.title || t.title) : t.title,
+          artist: ctx.book ? (ctx.author || '') : (t.artist || ''),
+          album: ctx.book ? ctx.title : (t.album || ''),
+          artwork: art ? [{ src: art, sizes: '512x512' }] : []
+        });
+      } catch { /* ignore */ }
+    };
+    meta(null);
+    // Windows' media overlay only takes http/blob images: hand it a blob copy of the cover
+    if (cover) blobArt(cover).then(u => { if (cur() === t) meta(u); }).catch(() => {});
+    const ms = navigator.mediaSession;
+    ms.setActionHandler('play', () => el.play());
+    ms.setActionHandler('pause', () => el.pause());
+    ms.setActionHandler('previoustrack', () => ctx.book ? skip(-30) : prev());
+    ms.setActionHandler('nexttrack', () => ctx.book ? skip(30) : next());
+    ms.setActionHandler('seekto', d => { el.currentTime = d.seekTime; });
+  }
+  const artUrls = new Map();
+  const blobArt = c => artUrls.get(c) || (artUrls.set(c, fetch(img(c)).then(r => r.blob()).then(b => URL.createObjectURL(b))), artUrls.get(c));
+  const skip = s => { el.currentTime = Math.max(0, Math.min((el.duration || 0) - 0.5, el.currentTime + s)); };
+
+  /* ---------- the floating bar ---------- */
+  let barEl = null;
+  function bar() {
+    const t = cur();
+    if (!t) { barEl?.remove(); barEl = null; document.body.classList.remove('has-np'); return; }
+    document.body.classList.add('has-np');
+    const book = !!ctx.book;
+    const cover = book ? ctx.cover : t.cover;
+    const ch = book ? currentChapter() : null;
+    const title = book ? ctx.title : t.title;
+    const sub = book ? (ch?.title || t.title) : [t.artist, t.album].filter(Boolean).join(' · ');
+    const inner = `
+      <button class="np-art" data-np="full" aria-label="Open now playing">${cover ? `<img src="${img(cover)}" alt="">` : `<span class="art-fallback" style="--h:${hueOf(title)}">${icon(book ? 'book' : 'note')}</span>`}</button>
+      <button class="np-text" data-np="full"><b>${esc(title)}</b><small>${esc(sub)}</small></button>
+      <div class="np-center">
+        <div class="np-ctrls">
+          ${book ? `<button class="icon-btn" data-np="b30" aria-label="Back 30 seconds">${icon('back10')}</button>` : `<button class="icon-btn" data-np="prev" aria-label="Previous">${icon('prevtrack')}</button>`}
+          <button class="np-play" data-np="toggle" aria-label="${el.paused ? 'Play' : 'Pause'}">${icon(el.paused ? 'play' : 'pause')}</button>
+          ${book ? `<button class="icon-btn" data-np="f30" aria-label="Forward 30 seconds">${icon('fwd10')}</button>` : `<button class="icon-btn" data-np="next" aria-label="Next">${icon('next')}</button>`}
+        </div>
+        <div class="np-seek"><span class="num" data-np-t>0:00</span><div class="np-rail" data-np="seek"><i data-np-fill></i><b data-np-knob></b></div><span class="num" data-np-d>${fmtTime(t.duration)}</span></div>
+      </div>
+      <div class="np-right">
+        ${book ? `<button class="np-pill" data-np="speed" title="Speed">${fmtSpeed(ctx.speed)}</button>
+          <button class="icon-btn ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep" aria-label="Sleep timer" title="Sleep timer">${icon('moon')}</button>`
+        : `<button class="icon-btn ${ctx.shuffled ? 'on' : ''}" data-np="shuffle" aria-label="Shuffle" title="Shuffle">${icon('shuffle')}</button>
+          <button class="icon-btn ${repeat !== 'off' ? 'on' : ''}" data-np="repeat" aria-label="Repeat: ${repeat}" title="Repeat: ${repeat}">${icon(repeat === 'one' ? 'repeat1' : 'repeat')}</button>`}
+        <div class="np-vol"><button class="icon-btn" data-np="mute" aria-label="Mute">${icon(el.muted || !el.volume ? 'mute' : 'vol')}</button><input type="range" min="0" max="1" step="0.02" value="${el.volume}" aria-label="Volume" data-np-vol></div>
+        <button class="icon-btn" data-np="close" aria-label="Stop and close" title="Stop">${icon('x')}</button>
+      </div>`;
+    if (!barEl) {
+      barEl = html(`<div class="np-bar" role="region" aria-label="Now playing"></div>`);
+      document.body.append(barEl);
+      barEl.addEventListener('click', onBarClick);
+      barEl.addEventListener('input', e => { if (e.target.matches('[data-np-vol]')) { el.volume = +e.target.value; el.muted = false; try { localStorage.setItem('st-avol', el.volume); } catch { /* ignore */ } } });
+      barEl.addEventListener('pointerdown', e => { const r = e.target.closest('[data-np="seek"]'); if (r) scrub(e, r); });
+    }
+    barEl.innerHTML = inner;
+    barEl.classList.toggle('playing', !el.paused);
+    tick();
+    if (full) paintFull();
+  }
+  function scrub(e, rail) {
+    const go = ev => { const r = rail.getBoundingClientRect(); const f = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)); if (el.duration) el.currentTime = f * el.duration; tick(); };
+    go(e);
+    const up = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', up); };
+    addEventListener('pointermove', go); addEventListener('pointerup', up);
+  }
+  const fmtSpeed = s => `${(+s || 1).toFixed(s % 1 ? (s * 100 % 10 ? 2 : 1) : 1).replace(/\.0$/, '')}×`;
+  function onBarClick(e) {
+    const b = e.target.closest('[data-np]'); if (!b) return;
+    const k = b.dataset.np;
+    if (k === 'toggle') el.paused ? el.play() : el.pause();
+    else if (k === 'next') next();
+    else if (k === 'prev') prev();
+    else if (k === 'b30') skip(-30);
+    else if (k === 'f30') skip(30);
+    else if (k === 'mute') { el.muted = !el.muted; bar(); }
+    else if (k === 'shuffle') {
+      const t = cur(); ctx.shuffled = !ctx.shuffled;
+      const rest = queue.filter((_, i) => i !== idx);
+      queue = ctx.shuffled ? [t, ...shuffleArr(rest)] : (ctx.albumKey && findAlbum(ctx.albumKey) ? findAlbum(ctx.albumKey).tracks.slice() : queue);
+      idx = Math.max(0, queue.indexOf(t)); bar();
+    } else if (k === 'repeat') { repeat = repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off'; bar(); }
+    else if (k === 'speed') menuFor(b, [0.8, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2].map(v => [fmtSpeed(v), () => { ctx.speed = v; el.playbackRate = v; el.defaultPlaybackRate = v; try { localStorage.setItem('st-bspeed', v); } catch { /* ignore */ } saveBook(true); bar(); }, v === ctx.speed]));
+    else if (k === 'sleep') menuFor(b, [['Off', () => setSleep(0), !sleepEnd && sleepChapter === false], ['15 minutes', () => setSleep(15)], ['30 minutes', () => setSleep(30)], ['45 minutes', () => setSleep(45)], ['1 hour', () => setSleep(60)], ['End of chapter', () => setSleep('chapter'), sleepChapter !== false]]);
+    else if (k === 'close') stop();
+    else if (k === 'full') openFull();
+  }
+  function menuFor(anchor, opts) {
+    $('.np-menu')?.remove();
+    const r = anchor.getBoundingClientRect();
+    const m = html(`<div class="popover np-menu" role="menu">${opts.map(([l, , on], i) => `<button class="pm-item" data-i="${i}">${esc(l)}${on ? icon('check') : ''}</button>`).join('')}</div>`);
+    document.body.append(m);
+    m.style.left = `${Math.min(innerWidth - 200, r.left - 60)}px`; m.style.bottom = `${innerHeight - r.top + 10}px`; m.style.top = 'auto';
+    m.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { opts[+b.dataset.i][1](); m.remove(); } };
+    const off = e => { if (!m.contains(e.target)) { m.remove(); removeEventListener('pointerdown', off, true); } };
+    setTimeout(() => addEventListener('pointerdown', off, true));
+  }
+  function tick() {
+    if (!barEl) return;
+    const d = el.duration || cur()?.duration || 0, t = el.currentTime || 0, f = d ? t / d : 0;
+    const set = (root) => {
+      const tt = root.querySelector('[data-np-t]'); if (tt) tt.textContent = fmtTime(t);
+      const dd = root.querySelector('[data-np-d]'); if (dd) dd.textContent = ctx.book ? '-' + fmtTime(Math.max(0, d - t)) : fmtTime(d);
+      const fi = root.querySelector('[data-np-fill]'); if (fi) fi.style.transform = `scaleX(${f})`;
+      const kn = root.querySelector('[data-np-knob]'); if (kn) kn.style.left = `${f * 100}%`;
+    };
+    set(barEl); if (full) set(full);
+    if (ctx.book) { const c = currentChapter(); if (c && c.i !== lastCh) { lastCh = c.i; bar(); session(); } }
+  }
+  let lastCh = null;
+  function stop() {
+    saveBook(true); el.pause(); el.removeAttribute('src'); el.load();
+    queue = []; idx = -1; ctx = {}; clearTimeout(sleepT); sleepEnd = 0; sleepChapter = false; closeFull(); bar(); highlight();
+  }
+  function highlight() {
+    $$('.song.on').forEach(s => s.classList.remove('on'));
+    const t = cur(); if (!t) return;
+    $$(`.song[data-song="${CSS.escape(t.path)}"]`).forEach(s => s.classList.add('on'));
+    document.body.classList.toggle('np-paused', el.paused);
+  }
+  el.addEventListener('play', highlight); el.addEventListener('pause', highlight);
+
+  /* ---------- full-screen now playing ---------- */
+  let full = null;
+  function openFull() {
+    if (full) return;
+    full = html(`<div class="np-full" role="dialog" aria-label="Now playing"></div>`);
+    document.body.append(full);
+    full.addEventListener('click', e => {
+      const b = e.target.closest('[data-np]'); if (b) return onBarClick(e);
+      const q = e.target.closest('[data-q]'); if (q) { load(+q.dataset.q); return; }
+      const c = e.target.closest('[data-ch]'); if (c) { const ch = chapterList()[+c.dataset.ch]; if (queue.length > 1) load(ch.i); else el.currentTime = ch.start; }
+      if (e.target.closest('[data-full-close]')) closeFull();
+    });
+    full.addEventListener('pointerdown', e => { const r = e.target.closest('[data-np="seek"]'); if (r) scrub(e, r); });
+    addEventListener('keydown', fullKeys, true);
+    paintFull();
+  }
+  function fullKeys(e) { if (e.key === 'Escape') { e.stopPropagation(); closeFull(); } else if (e.key === ' ' && e.target.tagName !== 'INPUT') { e.preventDefault(); el.paused ? el.play() : el.pause(); } }
+  function closeFull() { if (!full) return; full.classList.add('out'); const f = full; full = null; removeEventListener('keydown', fullKeys, true); setTimeout(() => f.remove(), 300); }
+  function paintFull() {
+    if (!full) return;
+    const t = cur(); if (!t) return closeFull();
+    const book = !!ctx.book, cover = book ? ctx.cover : t.cover;
+    const chs = book ? chapterList() : null, cc = book ? currentChapter() : null;
+    const side = book
+      ? (chs?.length ? `<h3>${queue.length > 1 ? 'Parts' : 'Chapters'}</h3><div class="np-list">${chs.map(c => `<button class="np-li ${cc?.i === c.i ? 'on' : ''}" data-ch="${c.i}"><span class="num">${c.i + 1}</span><b>${esc(c.title)}</b><small class="num">${fmtTime(c.dur)}</small></button>`).join('')}</div>` : '')
+      : `<h3>Up next</h3><div class="np-list">${queue.slice(idx + 1, idx + 40).map((q, j) => `<button class="np-li" data-q="${idx + 1 + j}">${q.cover ? `<img src="${img(q.cover)}" alt="">` : '<span class="num">♪</span>'}<b>${esc(q.title)}<small>${esc(q.artist || '')}</small></b><small class="num">${fmtTime(q.duration)}</small></button>`).join('') || '<p class="hint">Nothing queued. It stops after this song.</p>'}</div>`;
+    full.innerHTML = `
+      <div class="npf-bg">${cover ? `<img src="${img(cover)}" alt="">` : ''}</div>
+      <button class="icon-btn npf-close" data-full-close aria-label="Close">${icon('down')}</button>
+      <div class="npf-main">
+        <div class="npf-art ${el.paused ? 'paused' : ''}">${cover ? `<img src="${img(cover)}" alt="">` : `<span class="art-fallback" style="--h:${hueOf(t.title)}">${icon(book ? 'book' : 'note')}</span>`}</div>
+        <div class="npf-meta"><h2>${esc(book ? (cc?.title || t.title) : t.title)}</h2><p>${esc(book ? `${ctx.title}${ctx.author ? ' · ' + ctx.author : ''}` : [t.artist, t.album].filter(Boolean).join(' — '))}</p></div>
+        <div class="np-seek big"><span class="num" data-np-t>0:00</span><div class="np-rail" data-np="seek"><i data-np-fill></i><b data-np-knob></b></div><span class="num" data-np-d></span></div>
+        <div class="np-ctrls big">
+          ${book ? `<button class="icon-btn" data-np="b30" aria-label="Back 30 seconds">${icon('back10')}</button>` : `<button class="icon-btn ${ctx.shuffled ? 'on' : ''}" data-np="shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button class="icon-btn" data-np="prev" aria-label="Previous">${icon('prevtrack')}</button>`}
+          <button class="np-play" data-np="toggle" aria-label="Play or pause">${icon(el.paused ? 'play' : 'pause')}</button>
+          ${book ? `<button class="icon-btn" data-np="f30" aria-label="Forward 30 seconds">${icon('fwd10')}</button>` : `<button class="icon-btn" data-np="next" aria-label="Next">${icon('next')}</button><button class="icon-btn ${repeat !== 'off' ? 'on' : ''}" data-np="repeat" aria-label="Repeat">${icon(repeat === 'one' ? 'repeat1' : 'repeat')}</button>`}
+        </div>
+        ${book ? `<div class="npf-extra"><button class="np-pill" data-np="speed">${fmtSpeed(ctx.speed)}</button><button class="np-pill ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep">${icon('moon')}${sleepEnd ? `${Math.ceil((sleepEnd - Date.now()) / 60000)} min` : sleepChapter !== false ? 'End of chapter' : 'Sleep'}</button></div>` : ''}
+      </div>
+      <aside class="npf-side">${side}</aside>`;
+    tick();
+    full.querySelector('.np-li.on')?.scrollIntoView({ block: 'center' });
+  }
+
+  // Video takes over: music pauses
+  const origOpen = Player.open;
+  Player.open = (...a) => { if (!el.paused) { el.pause(); } return origOpen(...a); };
+
+  return { playList, playBook, toggle: () => (el.paused ? el.play() : el.pause()), get current() { return cur(); }, get playing() { return !el.paused; }, stop };
+})();
+window.AP = AP;
+window.audioView = audioView;
+window.bindAudio = bindAudio;
+loadAudio();

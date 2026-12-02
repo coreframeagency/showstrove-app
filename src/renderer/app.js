@@ -9,7 +9,7 @@ const S = {
   hiddenUnlocked: false,
   metaBusy: false, detailId: null, firstPaint: true
 };
-const VIEWS = ['home', 'movies', 'tv', 'discover'];
+const VIEWS = ['home', 'movies', 'tv', 'music', 'books', 'discover'];
 const byId = id => (S.allItems || S.items).find(i => i.id === id);
 const isHidden = i => i.hidden === true || (i.hidden !== false && S.settings?.autoHideAdult !== false && (i.autoAdult || i.meta?.adult));
 const hasArt = i => !!(i.meta?.poster || i.meta?.backdrop);
@@ -168,6 +168,11 @@ function render(dir = 0) {
   const main = $('#main');
   document.body.classList.toggle('solid-top', S.view !== 'home');
   stopHero();
+  if (S.view === 'music' || S.view === 'books') {
+    main.innerHTML = audioView(); bindAudio(main); bindCommon(main);
+    if (dir && !reduceMotion.matches) main.animate([{ opacity: 0, transform: `translateX(${dir * 40}px)` }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.22,1,.36,1)' });
+    onScroll(); return;
+  }
   if (!S.folders.length) { main.innerHTML = onboardingHtml(); bindCommon(main); return; }
   if (S.view === 'home') main.innerHTML = homeHtml();
   else if (S.view === 'search') main.innerHTML = searchHtml();
@@ -578,6 +583,7 @@ function go(view) {
   if (view !== 'movies' && S.hiddenUnlocked) { S.hiddenUnlocked = false; S.lib.movies.hidden = false; } // leaving Movies locks Hidden again
   if (view === 'flagged') { S.lib.movies.flag = 'all'; S.lib.tv.flag = 'all'; view = S.items.some(i => i.type === 'movie' && i.flag) ? 'movies' : 'tv'; }
   if (view === 'new') { S.lib.movies.sort = 'added'; S.lib.movies.year = 'all'; view = 'movies'; }
+  if ((view === 'music' || view === 'books') && view === S.view && (A.album || A.book)) { A.album = null; A.book = null; render(); window.scrollTo(0, 0); return; }
   if (view === S.view && view !== 'search') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   const from = VIEWS.indexOf(S.view), to = VIEWS.indexOf(view);
   if (view !== 'search') { S.lastView = view; if (S.query) { S.query = ''; $('#searchInput').value = ''; } }
@@ -955,7 +961,7 @@ function openSettings(tab = 'general') {
       <div class="set-panel" data-panel="general">
         <section class="group"><h3>Home screen</h3>
           <label class="field"><span>Open Showtrove on</span><select class="input" id="sStart">
-            <option value="home" ${sel('home', s.startView)}>Home</option><option value="movies" ${sel('movies', s.startView)}>Movies</option><option value="tv" ${sel('tv', s.startView)}>TV shows</option></select></label>
+            <option value="home" ${sel('home', s.startView)}>Home</option><option value="movies" ${sel('movies', s.startView)}>Movies</option><option value="tv" ${sel('tv', s.startView)}>TV shows</option><option value="music" ${sel('music', s.startView)}>Music</option><option value="books" ${sel('books', s.startView)}>Audiobooks</option></select></label>
           ${tog('sHeroAuto', s.heroAutoplay, 'Slideshow on the big banner', 'Moves to the next featured title on its own')}
           <label class="field"><span>Slideshow speed</span><select class="input" id="sHeroSpeed">
             <option value="6" ${sel(6, +s.heroSpeed)}>Fast (6 seconds)</option><option value="9" ${sel(9, +s.heroSpeed)}>Normal (9 seconds)</option><option value="14" ${sel(14, +s.heroSpeed)}>Slow (14 seconds)</option></select></label>
@@ -983,6 +989,10 @@ function openSettings(tab = 'general') {
         <section class="group"><h3>Library folders</h3><p class="hint">Showtrove watches these folders and their subfolders. New movies show up on their own.</p>
           <div class="folder-list">${S.folders.map(f => { const r = S.scanReport?.folders?.find(x => x.root === f); return `<div class="folder">${icon('folder')}<div class="f-info"><code title="${esc(f)}">${esc(f)}</code><small>${r ? (r.online ? `${r.movies} movies · ${r.shows} shows (${r.episodes} episodes)` : '<span class="warn">Not connected right now. Its titles are kept until you plug it back in</span>') : 'Not scanned yet'}</small></div><button class="btn quiet sm danger" data-rm="${esc(f)}">Remove</button></div>`; }).join('') || '<p class="hint">No folders yet.</p>'}</div>
           <div><button class="btn ghost sm" data-act="add-folder">${icon('folder')}Add a folder</button></div>
+        </section>
+        <section class="group"><h3>Music and audiobooks</h3><p class="hint">Folders with songs or audiobooks. Covers, artists and chapters are read from the files.</p>
+          <div class="folder-list">${(A.folders || []).map(f => `<div class="folder">${icon(f.kind === 'books' ? 'book' : 'note')}<div class="f-info"><code title="${esc(f.path)}">${esc(f.path)}</code><small>${f.kind === 'books' ? 'Audiobooks' : 'Music'}${f.online ? '' : ' · <span class="warn">Not connected right now</span>'}</small></div><button class="btn quiet sm danger" data-arm="${esc(f.path)}">Remove</button></div>`).join('') || '<p class="hint">None yet.</p>'}</div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost sm" data-aadd="music">${icon('note')}Add music folder</button><button class="btn ghost sm" data-aadd="books">${icon('book')}Add audiobooks folder</button></div>
         </section>
         <section class="group"><h3>Hidden titles</h3><p class="hint">Hidden titles only show in Movies → Hidden, behind your PIN. They never appear on Home, in search or in rows.</p>
           ${tog('sAutoHide', s.autoHideAdult !== false, 'Hide adult videos automatically', 'Based on file and folder names like XXX, and TMDB\'s adult flag')}
@@ -1063,6 +1073,11 @@ function openSettings(tab = 'general') {
   $$('[data-rm]', m).forEach(b => b.onclick = async () => {
     if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Click again to remove'; return; }
     applyState(await api.removeFolder(b.dataset.rm)); openSettings('library'); toast('Folder removed. Your files are untouched.');
+  });
+  $$('[data-aadd]', m).forEach(b => b.onclick = async () => { const st = await api.addAudioFolder(b.dataset.aadd); setAudio(st); openSettings('library'); });
+  $$('[data-arm]', m).forEach(b => b.onclick = async () => {
+    if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Click again to remove'; return; }
+    setAudio(await api.removeAudioFolder(b.dataset.arm)); openSettings('library'); toast('Folder removed. Your files are untouched.');
   });
   $$('[data-browse]', m).forEach(b => b.onclick = async () => { const p = await api.browseExe(); if (p) $('#' + b.dataset.browse).value = p; });
   $('#sPin').onclick = async () => { const { set } = await api.pinStatus(); closeModal(); await pinFlow(set ? 'change' : 'create'); };
@@ -1270,7 +1285,10 @@ function openProfileMenu(anchor) {
     if (!to || to.id === S.activeProfile) return;
     // Leaving a kids profile needs the PIN (when one is set)
     if (kidsMode() && !to.kids && (await api.pinStatus()).set && !(await pinFlow('enter'))) return;
+    AP.stop?.(); // saves where the current book is for the person who was listening
+    await new Promise(r => setTimeout(r, 150));
     applyState(await api.switchProfile(to.id));
+    loadAudio();
     toast(`Hi ${to.name}`, 'ok');
     go('home');
   });
@@ -1644,7 +1662,7 @@ $('#updPill')?.addEventListener('click', () => { if ($('#updPill').dataset.state
 (async () => {
   enableDragScroll(); enableTilt();
   const st0 = await api.getState();
-  if (['movies', 'tv'].includes(st0.settings?.startView)) S.view = S.lastView = st0.settings.startView;
+  if (['movies', 'tv', 'music', 'books'].includes(st0.settings?.startView)) S.view = S.lastView = st0.settings.startView;
   applyState(st0);
   requestAnimationFrame(updateSwitch);
   armSaver();

@@ -51,5 +51,14 @@ contextBridge.exposeInMainWorld('api', {
   tidyPlan: (ids) => ipcRenderer.invoke('tidy-plan', ids),
   tidyApply: (moves) => ipcRenderer.invoke('tidy-apply', moves),
   tidyUndo: () => ipcRenderer.invoke('tidy-undo'),
+  audioState: () => ipcRenderer.invoke('audio-state'),
+  rescanAudio: () => ipcRenderer.invoke('rescan-audio'),
+  addAudioFolder: (kind) => ipcRenderer.invoke('add-audio-folder', kind),
+  removeAudioFolder: (p) => ipcRenderer.invoke('remove-audio-folder', p),
+  bookProgress: (o) => ipcRenderer.invoke('book-progress', o),
+  audioPlayed: (key) => ipcRenderer.invoke('audio-played', key),
+  chapters: (file) => ipcRenderer.invoke('chapters', file),
+  onAudio: on('audio'),
+  onAudioProgress: on('audio-progress'),
   platform: process.platform
 });
