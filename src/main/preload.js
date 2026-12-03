@@ -88,5 +88,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteSet: (id) => ipcRenderer.invoke('delete-set', id),
   saveTracklist: (o) => ipcRenderer.invoke('save-tracklist', o),
   onAnalysis: on('analysis'),
+  likeTrack: (file, on) => ipcRenderer.invoke('like-track', { file, on }),
+  copyLikes: () => ipcRenderer.invoke('copy-likes'),
   platform: process.platform
 });

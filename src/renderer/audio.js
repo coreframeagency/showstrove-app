@@ -60,6 +60,19 @@ const findAlbum = k => model().albums.find(a => a.key === k);
 const findBook = id => model().books.find(b => b.id === id);
 
 /* ================= Small pieces ================= */
+/* ---------- Likes ---------- */
+const isLiked = p => !!A.likes?.[p];
+const heartBtn = (p, cls = '') => `<span role="button" tabindex="0" class="heart ${cls} ${isLiked(p) ? 'on' : ''}" data-like="${esc(p)}" aria-label="${isLiked(p) ? 'Unlike' : 'Like'}" aria-pressed="${isLiked(p)}" title="${isLiked(p) ? 'Remove from Liked songs' : 'Add to Liked songs'}">${icon('heart')}</span>`;
+async function toggleLike(p) {
+  const on = !isLiked(p);
+  A.likes ||= {}; if (on) A.likes[p] = Date.now(); else delete A.likes[p];
+  $$(`[data-like="${CSS.escape(p)}"]`).forEach(b => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.classList.remove('pop'); void b.offsetWidth; if (on) b.classList.add('pop'); });
+  toast(on ? 'Added to Liked songs' : 'Removed from Liked songs', on ? 'ok' : undefined);
+  A.likes = await api.likeTrack(p, on);
+  if (window.DJ?.playlist === 'likes') rerender();
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-like]'); if (!b) return; e.stopPropagation(); e.preventDefault(); toggleLike(b.dataset.like); }, true);
+document.addEventListener('keydown', e => { const b = e.target.closest?.('[data-like]'); if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); toggleLike(b.dataset.like); } }, true);
 const fmtLen = s => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} hr${m ? ` ${m} min` : ''}` : `${Math.max(1, m)} min`; };
 function artHtml(cover, seed, glyph = 'note') {
   return cover ? `<img src="${img(cover)}" alt="" loading="lazy" decoding="async">`
@@ -141,7 +154,7 @@ function songRows(list, showAlbum) {
     <span class="s-t"><b>${esc(t.title)}</b>${(() => { const f = window.djFacts?.(t) || {}; const who = showAlbum || (t.artist && t.artist !== t.albumArtist) ? esc(t.artist || '') : ''; const bk = f.bpm ? `<span class="s-bk">${Math.round(f.bpm)} BPM · ${esc(f.camelot || '')}</span>` : ''; return who || bk ? `<small>${who}${who && bk ? ' · ' : ''}${bk}</small>` : ''; })()}</span>
     ${showAlbum ? `<span class="s-al">${esc(t.album || '')}</span>` : ''}
     <span class="s-eq" aria-hidden="true"><i></i><i></i><i></i></span>
-    <span class="s-d num">${fmtTime(t.duration)}</span></button>`).join('');
+    <span class="s-d num">${heartBtn(t.path)}${fmtTime(t.duration)}</span></button>`).join('');
 }
 function albumPageHtml(al) {
   if (!al) { A.album = null; return musicHtml(); }
@@ -343,7 +356,7 @@ const shuffleArr = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i-
 
 function setAudio(st) {
   if (!st) return;
-  Object.assign(A, { tracks: st.tracks, folders: st.folders, bookProgress: st.bookProgress || {}, audioRecent: st.audioRecent || {}, art: st.art || { albums: {}, artists: {}, books: {} }, analysis: st.analysis || {}, ratings: st.ratings || {}, sets: st.sets || [], loaded: true });
+  Object.assign(A, { tracks: st.tracks, folders: st.folders, bookProgress: st.bookProgress || {}, audioRecent: st.audioRecent || {}, art: st.art || { albums: {}, artists: {}, books: {} }, analysis: st.analysis || {}, ratings: st.ratings || {}, likes: st.likes || {}, sets: st.sets || [], loaded: true });
   window.resetFacts?.();
   cache = null;
   rerender();
@@ -525,6 +538,7 @@ const AP = (() => {
         <div class="np-seek"><span class="num" data-np-t>0:00</span><div class="np-rail" data-np="seek"><i data-np-fill></i><b data-np-knob></b></div><span class="num" data-np-d>${fmtTime(t.duration)}</span></div>
       </div>
       <div class="np-right">
+        ${book ? '' : heartBtn(t.path, 'np')}
         ${book ? `<button class="np-pill" data-np="speed" title="Speed">${fmtSpeed(ctx.speed)}</button>
           <button class="icon-btn ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep" aria-label="Sleep timer" title="Sleep timer">${icon('moon')}</button>`
         : `<button class="icon-btn ${ctx.shuffled ? 'on' : ''}" data-np="shuffle" aria-label="Shuffle" title="Shuffle">${icon('shuffle')}</button>
@@ -642,6 +656,7 @@ const AP = (() => {
       <button class="icon-btn npf-close" data-full-close aria-label="Close">${icon('down')}</button>
       <div class="npf-main">
         <div class="npf-art ${el.paused ? 'paused' : ''}">${cover ? `<img src="${img(cover)}" alt="">` : `<span class="art-fallback" style="--h:${hueOf(t.title)}">${icon(book ? 'book' : 'note')}</span>`}</div>
+        ${book ? '' : `<div class="npf-like">${heartBtn(t.path, 'big')}</div>`}
         <div class="npf-meta"><h2>${esc(book ? (cc?.title || t.title) : t.title)}</h2><p>${esc(book ? `${ctx.title}${ctx.author ? ' · ' + ctx.author : ''}` : [t.artist, t.album].filter(Boolean).join(' — '))}</p></div>
         <div class="np-seek big"><span class="num" data-np-t>0:00</span><div class="np-rail" data-np="seek"><i data-np-fill></i><b data-np-knob></b></div><span class="num" data-np-d></span></div>
         <div class="np-ctrls big">

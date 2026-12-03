@@ -64,7 +64,11 @@ function folderPlaylists() {
     return g;
   }).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
-const findPlaylist = id => folderPlaylists().find(p => p.id === id);
+function likedPlaylist() {
+  const tracks = Object.entries(A.likes || {}).sort((a, b) => b[1] - a[1]).map(([p]) => A.tracks.find(t => t.path === p)).filter(Boolean);
+  return { id: 'likes', name: 'Liked songs', liked: true, tracks, covers: [...new Set(tracks.map(t => t.cover).filter(Boolean))].slice(0, 4), duration: tracks.reduce((s, t) => s + (t.duration || 0), 0) };
+}
+const findPlaylist = id => (id === 'likes' ? likedPlaylist() : folderPlaylists().find(p => p.id === id));
 function mosaic(covers, seed) {
   if (!covers.length) return `<span class="art-fallback" style="--h:${hueOf(seed)}">${icon('note')}</span>`;
   if (covers.length < 4) return `<img src="${img(covers[0])}" alt="" loading="lazy">`;
@@ -232,7 +236,9 @@ function djHtml(tab) {
         const tr = s.tracks.map(p => A.tracks.find(t => t.path === p)).filter(Boolean);
         return `<button class="acard" data-openset="${esc(s.id)}" style="--i:${i}"><span class="aart">${mosaic([...new Set(tr.map(t => t.cover).filter(Boolean))].slice(0, 4), s.name)}${s.approved ? `<span class="set-ok">${icon('check')}Approved</span>` : ''}</span><b>${esc(s.name)}</b><small>${tr.length} tracks · ${clock(planMix(tr).total)}</small></button>`;
       }).join('')}</div>` : ''}
-      <h2 class="row-title grid-title" ${saved.length ? '' : 'style="margin-top:6px"'}>From your folders</h2>
+      <h2 class="row-title grid-title" ${saved.length ? '' : 'style="margin-top:6px"'}>Playlists</h2>
+      <div class="agrid" style="margin-bottom:8px">${(() => { const l = likedPlaylist(); return `<button class="acard" data-pl="likes"><span class="aart likes-art">${icon('heart')}</span><b>Liked songs</b><small>${l.tracks.length} song${l.tracks.length === 1 ? '' : 's'}${l.tracks.length ? ' · ' + fmtLen(l.duration) : ' · tap ♥ on any song'}</small></button>`; })()}</div>
+      <h2 class="row-title grid-title">From your folders</h2>
       <div class="agrid">${pls.map((p, i) => `<button class="acard" data-pl="${esc(p.id)}" style="--i:${i}"><span class="aart">${mosaic(p.covers, p.name)}</span><b>${esc(p.name)}</b><small>${p.tracks.length} songs${bpmRange(p.tracks) ? ' · ' + bpmRange(p.tracks) : ''}</small></button>`).join('')}</div>`;
   }
   // set builder
@@ -259,15 +265,16 @@ function songRow(t, i, extra = '') {
     <span class="dj-tags">${f.bpm ? `<span class="bpm num">${Math.round(f.bpm)}<small>BPM</small></span>` : f.pending ? '<span class="hint-s">measuring…</span>' : ''}${keyChip(f.camelot)}${energyDots(f.energy)}
       ${f.role ? `<span class="role">${f.role === 'intro' ? 'Intro track' : 'Outro track'}</span>` : ''}${f.hasIntro ? `<span class="io" title="Intro until ${fmtTime(f.introEnd)}">IN ${fmtTime(f.introEnd)}</span>` : ''}${f.hasOutro ? `<span class="io" title="Outro from ${fmtTime(f.outroStart)}">OUT ${fmtTime(f.outroStart)}</span>` : ''}</span>
     ${stars(t.path, f.stars)}
-    <span class="s-d num">${fmtTime(t.duration)}</span>${extra}</div>`;
+    <span class="s-d num">${heartBtn(t.path)}${fmtTime(t.duration)}</span>${extra}</div>`;
 }
 function playlistPageHtml(p) {
   if (!p) { DJ.playlist = null; return djHtml(DJ.tab); }
   return `<div class="album-page dj-page"><button class="btn quiet sm back" data-djback>${icon('left')}Playlists</button>
-    <div class="album-hero"><div class="album-cover">${mosaic(p.covers, p.name)}</div>
-      <div class="album-info"><small class="kicker">Folder playlist</small><h1>${esc(p.name)}</h1>
+    <div class="album-hero"><div class="album-cover ${p.liked ? 'likes-art' : ''}">${p.liked ? icon('heart') : mosaic(p.covers, p.name)}</div>
+      <div class="album-info"><small class="kicker">${p.liked ? 'Your likes' : 'Folder playlist'}</small><h1>${esc(p.name)}</h1>
         <p class="hint">${[`${p.tracks.length} songs`, fmtLen(p.duration), bpmRange(p.tracks)].filter(Boolean).join(' · ')}</p>
-        <div class="album-actions"><button class="btn primary" data-plplay>${icon('play')}Play</button><button class="btn ghost" data-plmix>${icon('shuffle')}Auto-mix</button><button class="btn ghost" data-plset>${icon('sparkle')}Make a set from this</button></div></div></div>
+        <div class="album-actions"><button class="btn primary" data-plplay>${icon('play')}Play</button><button class="btn ghost" data-plmix>${icon('shuffle')}Auto-mix</button><button class="btn ghost" data-plset>${icon('sparkle')}Make a set from this</button>${p.liked ? `<button class="btn ghost" data-copylikes>${icon('folder')}Copy to a folder</button>` : ''}</div></div></div>
+    ${p.liked && !p.tracks.length ? `<div class="empty-sm">${icon('heart')}<b>No liked songs yet</b><p class="hint">Tap the heart on any song, or on the player while it plays.</p></div>` : ''}
     <div class="dj-list">${p.tracks.map((t, i) => songRow(t, i)).join('')}</div></div>`;
 }
 function setPageHtml() {
@@ -325,7 +332,14 @@ function bindDJ(main) {
   const len = $('#djLen', main); if (len) len.onchange = () => { DJ.form.minutes = +len.value; };
   const go = $('#djGo', main); if (go) go.onclick = () => makeSet();
   const p = DJ.playlist && findPlaylist(DJ.playlist);
-  $$('[data-plplay]', main).forEach(b => b.onclick = () => AP.playList(p.tracks, 0));
+  $$('[data-plplay]', main).forEach(b => b.onclick = () => { if (p.tracks.length) AP.playList(p.tracks, 0); });
+  $$('[data-copylikes]', main).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const r = await api.copyLikes(); b.disabled = false;
+    if (!r) return;
+    if (!r.copied && !r.skipped) return toast('Like some songs first');
+    toastAction(`Copied ${r.copied} song${r.copied === 1 ? '' : 's'} to “Showtrove Likes”${r.skipped ? ` (${r.skipped} already there)` : ''}`, 'Open', () => api.showInFolder(r.dir));
+  });
   $$('[data-plmix]', main).forEach(b => b.onclick = () => { const set = buildSet({ pool: p.tracks, minutes: 600, vibe: 'journey' }); if (set.length < 2) return toast('Not enough measured songs in this folder yet'); MIX.start(set, p.name); });
   $$('[data-plset]', main).forEach(b => b.onclick = () => { DJ.form = { ...(DJ.form || { minutes: 60, vibe: 'build' }), source: p.id }; DJ.tab = 'sets'; A.musicTab = 'sets'; DJ.playlist = null; makeSet(); });
   // songs: tap plays, stars rate

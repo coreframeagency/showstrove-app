@@ -9,7 +9,7 @@ const { execFile } = require('child_process');
  * Watch progress, "remove from Continue watching" and last played are per person.
  * The active profile's data lives in store.data.progress (as before), the others in profileData.
  */
-const PROFILE_KEYS = ['progress', 'dismissed', 'lastPlayed', 'bookProgress', 'audioRecent'];
+const PROFILE_KEYS = ['progress', 'dismissed', 'lastPlayed', 'bookProgress', 'audioRecent', 'likes'];
 function ensureProfiles(store) {
   const d = store.data;
   if (!Array.isArray(d.profiles) || !d.profiles.length) d.profiles = [{ id: 'main', name: 'Me', hue: 35, kids: false }];

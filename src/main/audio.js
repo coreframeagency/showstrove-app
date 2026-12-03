@@ -137,6 +137,7 @@ function audioState(store) {
     art: d.audioArt || { albums: {}, artists: {}, books: {} },
     analysis: d.audioAnalysis || {},
     ratings: d.ratings || {},
+    likes: d.likes || {},
     sets: d.djSets || [],
     scannedAt: d.audio?.scannedAt || 0
   };

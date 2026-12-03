@@ -324,6 +324,26 @@ const analyzer = () => (analyzerInst ||= require('./analysis').createAnalyzer({
 }));
 ipcMain.handle('analysis-status', () => analyzer().status());
 ipcMain.handle('reanalyze', (_e, f) => analyzer().reanalyze(f));
+ipcMain.handle('like-track', (_e, { file, on }) => {
+  store.data.likes ||= {};
+  if (on) store.data.likes[file] = Date.now(); else delete store.data.likes[file];
+  store.save(); return store.data.likes;
+});
+// Liked songs as a real folder: copies them (originals stay where they are)
+ipcMain.handle('copy-likes', async () => {
+  const files = Object.keys(store.data.likes || {}).filter(f => fs.existsSync(f));
+  if (!files.length) return { copied: 0 };
+  const r = await dialog.showOpenDialog(win, { title: 'Choose where to put your liked songs', defaultPath: app.getPath('music'), buttonLabel: 'Copy here', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const dir = path.join(r.filePaths[0], 'Showtrove Likes');
+  await fs.promises.mkdir(dir, { recursive: true });
+  let copied = 0, skipped = 0;
+  for (const f of files) {
+    const to = path.join(dir, path.basename(f));
+    try { await fs.promises.copyFile(f, to, fs.constants.COPYFILE_EXCL); copied++; } catch { skipped++; }
+  }
+  return { copied, skipped, dir };
+});
 ipcMain.handle('rate-track', (_e, { file, stars }) => { store.data.ratings ||= {}; if (stars) store.data.ratings[file] = Math.max(1, Math.min(5, +stars)); else delete store.data.ratings[file]; store.save(); });
 ipcMain.handle('save-set', (_e, set) => {
   const sets = (store.data.djSets ||= []);
