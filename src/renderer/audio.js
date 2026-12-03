@@ -420,8 +420,74 @@ const AP = (() => {
     if (!has.some(x => x && x.n)) return;
     const t = await loadTranscript(b);
     if (ctx.book !== b.id) return;
-    trSegs = t; if (full) paintFull();
+    trSegs = t; if (full) paintFull(); if (pop) paintPop();
   }
+
+  /* ---------- pop-out: a small window over your other apps, with the words as they're read ---------- */
+  let pop = null, lastPopLine = -2;
+  api.onCompact(m => {
+    if (m.kind !== 'audio') return;
+    document.body.classList.toggle('compact', m.on);
+    document.body.classList.toggle('compact-audio', m.on);
+    if (m.on) { if (!cur()) { api.setCompact(false, 'audio'); return; } closeFull(); buildPop(); }
+    else { pop?.remove(); pop = null; }
+  });
+  function buildPop() {
+    pop?.remove();
+    pop = html('<div class="ap-pop" role="region" aria-label="Now playing"></div>');
+    document.body.append(pop);
+    pop.addEventListener('click', e => {
+      if (e.target.closest('[data-ap="back"]')) return api.setCompact(false, 'audio');
+      onBarClick(e);
+    });
+    pop.addEventListener('pointerdown', e => { const r = e.target.closest('[data-np="seek"]'); if (r) scrub(e, r); });
+    paintPop();
+  }
+  function paintPop() {
+    if (!pop) return;
+    const t = cur(); if (!t) return;
+    const book = !!ctx.book, cover = book ? ctx.cover : t.cover, ch = book ? currentChapter() : null;
+    const title = book ? ctx.title : t.title;
+    const sub = book ? (ch?.title || t.title) : [t.artist, t.album].filter(Boolean).join(' · ');
+    const reading = book && trSegs && (trSegs[t.path] || []).length;
+    pop.classList.toggle('reading', !!reading);
+    pop.innerHTML = `
+      <div class="ap-bg">${cover ? `<img src="${img(cover)}" alt="">` : ''}</div>
+      <div class="ap-top">
+        <span class="ap-art">${cover ? `<img src="${img(cover)}" alt="">` : `<span class="art-fallback" style="--h:${hueOf(title)}">${icon(book ? 'book' : 'note')}</span>`}</span>
+        <span class="ap-info"><b>${esc(title)}</b><small>${esc(sub)}</small></span>
+        <button class="icon-btn" data-ap="back" aria-label="Back to Showtrove" title="Back to Showtrove">${icon('expand')}</button>
+        <button class="icon-btn" data-np="close" aria-label="Stop" title="Stop">${icon('x')}</button>
+      </div>
+      ${reading ? '<div class="ap-read"><p class="ap-now"></p><p class="ap-next"></p></div>' : ''}
+      <div class="np-seek"><span class="num" data-np-t>0:00</span><div class="np-rail" data-np="seek"><i data-np-fill></i><b data-np-knob></b></div><span class="num" data-np-d></span></div>
+      <div class="ap-ctrls">
+        ${book ? `<button class="icon-btn" data-np="b30" aria-label="Back 30 seconds">${icon('back30')}</button>` : `<button class="icon-btn" data-np="prev" aria-label="Previous">${icon('prevtrack')}</button>`}
+        <button class="np-play" data-np="toggle" aria-label="Play or pause">${icon(el.paused ? 'play' : 'pause')}</button>
+        ${book ? `<button class="icon-btn" data-np="f30" aria-label="Forward 30 seconds">${icon('fwd30')}</button>` : `<button class="icon-btn" data-np="next" aria-label="Next">${icon('next')}</button>`}
+        ${book ? `<button class="np-pill" data-np="speed" title="Speed">${fmtSpeed(ctx.speed)}</button><button class="icon-btn ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep" aria-label="Sleep timer" title="Sleep timer">${icon('moon')}</button>` : heartBtn(t.path, 'np')}
+      </div>`;
+    lastPopLine = -2;
+    tick();
+  }
+  function followPop() {
+    if (!pop || !trSegs) return;
+    const segs = trSegs[cur()?.path] || []; if (!segs.length) return;
+    const t = el.currentTime;
+    let i = -1; for (let k = 0; k < segs.length; k++) { if (segs[k].s <= t + 0.15) i = k; else break; }
+    if (i === lastPopLine) return;
+    lastPopLine = i;
+    const now = $('.ap-now', pop), nx = $('.ap-next', pop); if (!now) return;
+    now.textContent = segs[i]?.t || '…'; nx.textContent = segs[i + 1]?.t || '';
+    now.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
+  }
+  addEventListener('keydown', e => {
+    if (!pop || e.target.tagName === 'INPUT') return;
+    if (e.key === 'Escape') { e.preventDefault(); api.setCompact(false, 'audio'); }
+    else if (e.key === ' ') { e.preventDefault(); el.paused ? el.play() : el.pause(); }
+    else if (e.key === 'ArrowLeft') skip(ctx.book ? -30 : -10);
+    else if (e.key === 'ArrowRight') skip(ctx.book ? 30 : 10);
+  }, true);
   function refreshText(id) { if (ctx.book === id) { delete A.tr[id]; loadText(); } }
   const cur = () => queue[idx];
   function next(auto = false) {
@@ -531,9 +597,9 @@ const AP = (() => {
       <button class="np-text" data-np="full"><b>${esc(title)}</b><small>${esc(sub)}</small></button>
       <div class="np-center">
         <div class="np-ctrls">
-          ${book ? `<button class="icon-btn" data-np="b30" aria-label="Back 30 seconds">${icon('back10')}</button>` : `<button class="icon-btn" data-np="prev" aria-label="Previous">${icon('prevtrack')}</button>`}
+          ${book ? `<button class="icon-btn" data-np="b30" aria-label="Back 30 seconds">${icon('back30')}</button>` : `<button class="icon-btn" data-np="prev" aria-label="Previous">${icon('prevtrack')}</button>`}
           <button class="np-play" data-np="toggle" aria-label="${el.paused ? 'Play' : 'Pause'}">${icon(el.paused ? 'play' : 'pause')}</button>
-          ${book ? `<button class="icon-btn" data-np="f30" aria-label="Forward 30 seconds">${icon('fwd10')}</button>` : `<button class="icon-btn" data-np="next" aria-label="Next">${icon('next')}</button>`}
+          ${book ? `<button class="icon-btn" data-np="f30" aria-label="Forward 30 seconds">${icon('fwd30')}</button>` : `<button class="icon-btn" data-np="next" aria-label="Next">${icon('next')}</button>`}
         </div>
         <div class="np-seek"><span class="num" data-np-t>0:00</span><div class="np-rail" data-np="seek"><i data-np-fill></i><b data-np-knob></b></div><span class="num" data-np-d>${fmtTime(t.duration)}</span></div>
       </div>
@@ -544,6 +610,7 @@ const AP = (() => {
         : `<button class="icon-btn ${ctx.shuffled ? 'on' : ''}" data-np="shuffle" aria-label="Shuffle" title="Shuffle">${icon('shuffle')}</button>
           <button class="icon-btn ${repeat !== 'off' ? 'on' : ''}" data-np="repeat" aria-label="Repeat: ${repeat}" title="Repeat: ${repeat}">${icon(repeat === 'one' ? 'repeat1' : 'repeat')}</button>`}
         <div class="np-vol"><button class="icon-btn" data-np="mute" aria-label="Mute">${icon(el.muted || !el.volume ? 'mute' : 'vol')}</button><input type="range" min="0" max="1" step="0.02" value="${el.volume}" aria-label="Volume" data-np-vol></div>
+        <button class="icon-btn" data-np="pop" aria-label="Pop out" title="Pop out: keep listening in a small window over your other apps">${icon('popout')}</button>
         <button class="icon-btn" data-np="close" aria-label="Stop and close" title="Stop">${icon('x')}</button>
       </div>`;
     if (!barEl) {
@@ -557,6 +624,7 @@ const AP = (() => {
     barEl.classList.toggle('playing', !el.paused);
     tick();
     if (full) paintFull();
+    if (pop) paintPop();
   }
   function scrub(e, rail) {
     const go = ev => { const r = rail.getBoundingClientRect(); const f = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)); if (el.duration) el.currentTime = f * el.duration; tick(); };
@@ -584,6 +652,7 @@ const AP = (() => {
     else if (k === 'sleep') menuFor(b, [['Off', () => setSleep(0), !sleepEnd && sleepChapter === false], ['15 minutes', () => setSleep(15)], ['30 minutes', () => setSleep(30)], ['45 minutes', () => setSleep(45)], ['1 hour', () => setSleep(60)], ['End of chapter', () => setSleep('chapter'), sleepChapter !== false]]);
     else if (k === 'close') stop();
     else if (k === 'full') openFull();
+    else if (k === 'pop') { closeFull(); api.setCompact(true, 'audio'); }
   }
   function menuFor(anchor, opts) {
     $('.np-menu')?.remove();
@@ -605,10 +674,12 @@ const AP = (() => {
       const kn = root.querySelector('[data-np-knob]'); if (kn) kn.style.left = `${f * 100}%`;
     };
     set(barEl); if (full) { set(full); followText(); }
+    if (pop) { set(pop); followPop(); }
     if (ctx.book) { const c = currentChapter(); if (c && c.i !== lastCh) { lastCh = c.i; bar(); session(); } }
   }
   let lastCh = null;
   function stop() {
+    if (document.body.classList.contains('compact-audio')) api.setCompact(false, 'audio');
     saveBook(true); el.pause(); el.removeAttribute('src'); el.load();
     queue = []; idx = -1; ctx = {}; clearTimeout(sleepT); sleepEnd = 0; sleepChapter = false; closeFull(); bar(); highlight();
   }
@@ -654,15 +725,16 @@ const AP = (() => {
     full.innerHTML = `
       <div class="npf-bg">${cover ? `<img src="${img(cover)}" alt="">` : ''}</div>
       <button class="icon-btn npf-close" data-full-close aria-label="Close">${icon('down')}</button>
+      <button class="icon-btn npf-pop" data-np="pop" aria-label="Pop out" title="Pop out">${icon('popout')}</button>
       <div class="npf-main">
         <div class="npf-art ${el.paused ? 'paused' : ''}">${cover ? `<img src="${img(cover)}" alt="">` : `<span class="art-fallback" style="--h:${hueOf(t.title)}">${icon(book ? 'book' : 'note')}</span>`}</div>
         ${book ? '' : `<div class="npf-like">${heartBtn(t.path, 'big')}</div>`}
         <div class="npf-meta"><h2>${esc(book ? (cc?.title || t.title) : t.title)}</h2><p>${esc(book ? `${ctx.title}${ctx.author ? ' · ' + ctx.author : ''}` : [t.artist, t.album].filter(Boolean).join(' — '))}</p></div>
         <div class="np-seek big"><span class="num" data-np-t>0:00</span><div class="np-rail" data-np="seek"><i data-np-fill></i><b data-np-knob></b></div><span class="num" data-np-d></span></div>
         <div class="np-ctrls big">
-          ${book ? `<button class="icon-btn" data-np="b30" aria-label="Back 30 seconds">${icon('back10')}</button>` : `<button class="icon-btn ${ctx.shuffled ? 'on' : ''}" data-np="shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button class="icon-btn" data-np="prev" aria-label="Previous">${icon('prevtrack')}</button>`}
+          ${book ? `<button class="icon-btn" data-np="b30" aria-label="Back 30 seconds">${icon('back30')}</button>` : `<button class="icon-btn ${ctx.shuffled ? 'on' : ''}" data-np="shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button class="icon-btn" data-np="prev" aria-label="Previous">${icon('prevtrack')}</button>`}
           <button class="np-play" data-np="toggle" aria-label="Play or pause">${icon(el.paused ? 'play' : 'pause')}</button>
-          ${book ? `<button class="icon-btn" data-np="f30" aria-label="Forward 30 seconds">${icon('fwd10')}</button>` : `<button class="icon-btn" data-np="next" aria-label="Next">${icon('next')}</button><button class="icon-btn ${repeat !== 'off' ? 'on' : ''}" data-np="repeat" aria-label="Repeat">${icon(repeat === 'one' ? 'repeat1' : 'repeat')}</button>`}
+          ${book ? `<button class="icon-btn" data-np="f30" aria-label="Forward 30 seconds">${icon('fwd30')}</button>` : `<button class="icon-btn" data-np="next" aria-label="Next">${icon('next')}</button><button class="icon-btn ${repeat !== 'off' ? 'on' : ''}" data-np="repeat" aria-label="Repeat">${icon(repeat === 'one' ? 'repeat1' : 'repeat')}</button>`}
         </div>
         ${book ? `<div class="npf-extra"><button class="np-pill" data-np="speed">${fmtSpeed(ctx.speed)}</button><button class="np-pill ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep">${icon('moon')}${sleepEnd ? `${Math.ceil((sleepEnd - Date.now()) / 60000)} min` : sleepChapter !== false ? 'End of chapter' : 'Sleep'}</button></div>` : ''}
       </div>

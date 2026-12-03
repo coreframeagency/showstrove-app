@@ -503,7 +503,9 @@ const Player = (() => {
 
   const isMini = () => isOpen() && L.classList.contains('mini');
   // Pop-out window on/off (from the button, the O key, or minimising while playing)
-  api.onCompact(on => {
+  api.onCompact(m => {
+    if (m.kind === 'audio') return; // the music / audiobook pop-out handles itself
+    const on = m.on;
     document.body.classList.toggle('compact', on);
     if (!isOpen()) { if (on) api.setCompact(false); return; }
     if (on) setMini(true); else setMini(false);

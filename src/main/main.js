@@ -477,28 +477,32 @@ ipcMain.handle('set-fullscreen', (_e, v) => { win.setFullScreen(!!v); });
 
 // Pop-out player: the window shrinks into a small video that floats over your other apps
 let compact = null; // where the window was before, to put it back
-function setCompact(on) {
+function setCompact(on, kind = 'video') {
   if (!win || win.isDestroyed()) return false;
   if (on && !compact) {
+    const audio = kind === 'audio';
     if (win.isFullScreen()) win.setFullScreen(false);
     compact = { bounds: win.getNormalBounds?.() || win.getBounds(), max: win.isMaximized() };
     if (win.isMinimized()) win.restore();
     if (win.isMaximized()) win.unmaximize();
-    const saved = store.data.popout;
+    const saved = audio ? store.data.popoutAudio : store.data.popout;
     const wa = screen.getDisplayMatching(saved || win.getBounds()).workArea;
-    const w = Math.round(Math.min(saved?.width || 480, wa.width * 0.6)), h = Math.round(w * 9 / 16);
+    const w = Math.round(Math.min(saved?.width || (audio ? 400 : 480), wa.width * 0.6));
+    const h = audio ? Math.round(Math.min(saved?.height || 240, wa.height * 0.7)) : Math.round(w * 9 / 16);
     const x = saved ? Math.min(Math.max(saved.x, wa.x), wa.x + wa.width - w) : wa.x + wa.width - w - 24;
     const y = saved ? Math.min(Math.max(saved.y, wa.y), wa.y + wa.height - h) : wa.y + wa.height - h - 24;
-    win.setMinimumSize(256, 144);
+    win.setMinimumSize(audio ? 300 : 256, audio ? 160 : 144);
     win.setBounds({ x, y, width: w, height: h });
-    win.setAspectRatio(16 / 9);
+    win.setAspectRatio(audio ? 0 : 16 / 9);
     win.setAlwaysOnTop(true, 'floating');
     win.setVisibleOnAllWorkspaces?.(true);
     win.setMaximizable(false);
     if (process.platform === 'win32') { try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: '#00000000', height: 1 }); } catch { /* older Windows */ } }
-    send('compact', true);
+    compact.kind = kind;
+    send('compact', { on: true, kind });
   } else if (!on && compact) {
-    try { store.data.popout = win.getBounds(); store.save(); } catch { /* fine */ }
+    try { store.data[compact.kind === 'audio' ? 'popoutAudio' : 'popout'] = win.getBounds(); store.save(); } catch { /* fine */ }
+    const was = compact.kind;
     win.setAlwaysOnTop(false);
     win.setVisibleOnAllWorkspaces?.(false);
     win.setAspectRatio(0);
@@ -508,12 +512,12 @@ function setCompact(on) {
     win.setBounds(compact.bounds);
     if (compact.max) win.maximize();
     compact = null;
-    send('compact', false);
+    send('compact', { on: false, kind: was });
     win.focus();
   }
   return !!compact;
 }
-ipcMain.handle('set-compact', (_e, on) => setCompact(!!on));
+ipcMain.handle('set-compact', (_e, on, kind) => setCompact(!!on, kind === 'audio' ? 'audio' : 'video'));
 
 // ---------- App ----------
 function createWindow() {
@@ -542,6 +546,7 @@ function createWindow() {
   win.on('minimize', () => {
     if (compact || store?.settings?.popOutOnMinimize === false) return;
     if (nowPlaying?.kind === 'video' && !nowPlaying.paused) setImmediate(() => { win.restore(); setCompact(true); });
+    else if ((nowPlaying?.kind === 'book' || nowPlaying?.kind === 'music') && !nowPlaying.paused) setImmediate(() => { win.restore(); setCompact(true, 'audio'); });
   });
   win.on('leave-full-screen', () => send('fullscreen', false));
 }

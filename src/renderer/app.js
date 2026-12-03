@@ -1197,7 +1197,7 @@ function armSaver() {
   clearTimeout(saverT);
   const m = saverMinutes();
   if (!m || saverOn) return;
-  saverT = setTimeout(() => { if (!Player.isOpen() && $('#modalLayer').hidden && !document.hidden) startSaver(); else armSaver(); }, m * 60000);
+  saverT = setTimeout(() => { if (!Player.isOpen() && $('#modalLayer').hidden && !document.hidden && !document.body.classList.contains('compact')) startSaver(); else armSaver(); }, m * 60000);
 }
 function startSaver() {
   saverList = shuffle(S.items.filter(i => i.meta?.backdrop)).slice(0, 40);
