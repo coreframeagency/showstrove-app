@@ -20,7 +20,7 @@ app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
 
 protocol.registerSchemesAsPrivileged([{
-  scheme: 'cv', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, bypassCSP: true }
+  scheme: 'cv', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, bypassCSP: true, corsEnabled: true }
 }]);
 
 let win, store, stopWatching = () => {};
@@ -69,10 +69,10 @@ function registerProtocol() {
           const end = m[2] ? Math.min(+m[2], size - 1) : size - 1;
           return new Response(Readable.toWeb(fs.createReadStream(file, { start, end })), {
             status: 206,
-            headers: { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes' }
+            headers: { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' }
           });
         }
-        return new Response(Readable.toWeb(fs.createReadStream(file)), { headers: { 'Content-Type': type, 'Content-Length': String(size), 'Accept-Ranges': 'bytes' } });
+        return new Response(Readable.toWeb(fs.createReadStream(file)), { headers: { 'Content-Type': type, 'Content-Length': String(size), 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' } });
       }
     } catch (e) { return new Response(String(e.message), { status: 404 }); }
     return new Response('not found', { status: 404 });
@@ -267,7 +267,11 @@ ipcMain.handle('remote-stop', () => remote.stop());
 ipcMain.handle('remote-code', () => remote.newCode());
 ipcMain.handle('remote-qr', async () => { const i = remote.info(); return i.url ? require('qrcode').toDataURL(i.url, { margin: 1, width: 360, color: { dark: '#0b0d12', light: '#ffffff' } }) : null; });
 let nowPlaying = null;
-ipcMain.on('remote-state', (_e, np) => { nowPlaying = np; remote.setNowPlaying(np); });
+ipcMain.on('remote-state', (_e, np) => {
+  nowPlaying = np; remote.setNowPlaying(np);
+  // keep the PC smooth while a video plays: music analysis waits
+  analyzerInst?.pause(np?.kind === 'video' && !np.paused);
+});
 // Offline AI: audiobook transcripts and subtitles made from the audio
 let sttInst = null;
 const stt = () => (sttInst ||= require('./transcribe').createTranscriber({
@@ -312,8 +316,35 @@ ipcMain.handle('plex-import', async (_e, i) => {
 // Music and audiobooks
 const audio = require('./audio');
 const audioArt = require('./audioart').createArt({ get store() { return store; }, fetchImpl: (u, o) => net.fetch(u, o), keys: () => store.settings, onChange: () => send('audio', audio.audioState(store)) });
+// Tempo, key, energy, intro/outro for every song, in a low-priority background process
+let analyzerInst = null;
+const analyzer = () => (analyzerInst ||= require('./analysis').createAnalyzer({
+  getStore: () => store, ffmpegPath: tx.ffmpegPath, send: (c, d) => send(c, d),
+  onBatch: () => send('audio', audio.audioState(store))
+}));
+ipcMain.handle('analysis-status', () => analyzer().status());
+ipcMain.handle('reanalyze', (_e, f) => analyzer().reanalyze(f));
+ipcMain.handle('rate-track', (_e, { file, stars }) => { store.data.ratings ||= {}; if (stars) store.data.ratings[file] = Math.max(1, Math.min(5, +stars)); else delete store.data.ratings[file]; store.save(); });
+ipcMain.handle('save-set', (_e, set) => {
+  const sets = (store.data.djSets ||= []);
+  const i = sets.findIndex(s => s.id === set.id);
+  const clean = { id: set.id, name: String(set.name || 'My set').slice(0, 80), tracks: (set.tracks || []).filter(f => store.data.audio?.files?.[f]), vibe: set.vibe, approved: !!set.approved, at: Date.now() };
+  if (i >= 0) sets[i] = clean; else sets.unshift(clean);
+  store.save(); return sets;
+});
+ipcMain.handle('delete-set', (_e, id) => { store.data.djSets = (store.data.djSets || []).filter(s => s.id !== id); store.save(); return store.data.djSets; });
+ipcMain.handle('save-tracklist', async (_e, { name, text, m3u }) => {
+  const safe = String(name || 'Showtrove mix').replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || 'Showtrove mix';
+  const r = await dialog.showSaveDialog(win, { title: 'Save tracklist', defaultPath: path.join(app.getPath('music'), `${safe} - tracklist.txt`), filters: [{ name: 'Text', extensions: ['txt'] }] });
+  if (r.canceled || !r.filePath) return null;
+  await fs.promises.writeFile(r.filePath, text.replace(/\n/g, '\r\n'), 'utf8');
+  let m3uPath = null;
+  if (m3u) { m3uPath = r.filePath.replace(/\.txt$/i, '') + '.m3u8'; await fs.promises.writeFile(m3uPath, m3u, 'utf8'); }
+  return { file: r.filePath, m3u: m3uPath };
+});
 const scanAudioNow = () => audio.scanAudio(store, p => send('audio-progress', p)).then(st => {
   send('audio', st);
+  setTimeout(() => analyzer().enqueueAll(), 1500);
   if (net.isOnline()) audioArt.run().catch(() => {}); // covers and artist photos for what's missing
   return st;
 });

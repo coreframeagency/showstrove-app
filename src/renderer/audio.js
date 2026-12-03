@@ -99,8 +99,9 @@ function emptyAudio(kind) {
 function musicHtml() {
   const m = model();
   if (A.album) return albumPageHtml(findAlbum(A.album));
+  if (DJ.playlist || DJ.set) return `<div class="page audio-page">${djHtml(DJ.tab)}</div>`;
   if (!m.albums.length) return scanningNote() + emptyAudio('music');
-  const tabs = [['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Songs']];
+  const tabs = [['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Songs'], ['playlists', 'Playlists'], ['sets', 'DJ sets']];
   const head = `<div class="page-head"><h1>Music</h1><span class="count">${m.albums.length} albums · ${m.songs.length} songs</span>
     <span class="ph-actions"><button class="btn primary sm" data-ashuffle>${icon('shuffle')}Shuffle all</button></span></div>
     <div class="toolbar"><div class="chips" role="tablist">${tabs.map(([k, l]) => `<button class="chip" data-mtab="${k}" aria-pressed="${A.musicTab === k}">${l}</button>`).join('')}</div>
@@ -126,6 +127,9 @@ function musicHtml() {
   } else if (A.musicTab === 'artists') {
     body = `<div class="agrid artists">${m.artists.map((ar, i) => `<button class="arcard" data-artist="${esc(ar.name)}" style="--i:${i}">
       <span class="arart">${artHtml(ar.cover, ar.name, 'mic')}</span><b>${esc(ar.name)}</b><small>${ar.albums.length} album${ar.albums.length > 1 ? 's' : ''} · ${ar.count} songs</small></button>`).join('')}</div>`;
+  } else if (A.musicTab === 'playlists' || A.musicTab === 'sets') {
+    DJ.tab = A.musicTab;
+    body = djHtml(A.musicTab);
   } else {
     body = `<div class="songs">${songRows(m.songs.slice(0, 1500), true)}</div>`;
   }
@@ -134,7 +138,7 @@ function musicHtml() {
 function songRows(list, showAlbum) {
   return list.map((t, i) => `<button class="song ${AP.current?.path === t.path ? 'on' : ''}" data-song="${esc(t.path)}" style="--i:${Math.min(i, 30)}">
     <span class="s-n num">${showAlbum ? `<span class="s-art">${t.cover ? `<img src="${img(t.cover)}" alt="" loading="lazy">` : ''}</span>` : (t.track || i + 1)}</span>
-    <span class="s-t"><b>${esc(t.title)}</b>${showAlbum || (t.artist && t.artist !== t.albumArtist) ? `<small>${esc(t.artist || '')}</small>` : ''}</span>
+    <span class="s-t"><b>${esc(t.title)}</b>${(() => { const f = window.djFacts?.(t) || {}; const who = showAlbum || (t.artist && t.artist !== t.albumArtist) ? esc(t.artist || '') : ''; const bk = f.bpm ? `<span class="s-bk">${Math.round(f.bpm)} BPM · ${esc(f.camelot || '')}</span>` : ''; return who || bk ? `<small>${who}${who && bk ? ' · ' : ''}${bk}</small>` : ''; })()}</span>
     ${showAlbum ? `<span class="s-al">${esc(t.album || '')}</span>` : ''}
     <span class="s-eq" aria-hidden="true"><i></i><i></i><i></i></span>
     <span class="s-d num">${fmtTime(t.duration)}</span></button>`).join('');
@@ -265,8 +269,9 @@ function audioView() {
   return S.view === 'books' ? booksHtml() : musicHtml();
 }
 function bindAudio(main) {
+  bindDJ(main);
   $$('[data-aadd]', main).forEach(b => b.onclick = async () => { setAudio(await api.addAudioFolder(b.dataset.aadd)); });
-  $$('[data-mtab]', main).forEach(b => b.onclick = () => { A.musicTab = b.dataset.mtab; if (A.musicTab !== 'albums') A.artist = null; rerender(); });
+  $$('[data-mtab]', main).forEach(b => b.onclick = () => { A.musicTab = b.dataset.mtab; DJ.playlist = null; DJ.set = null; if (A.musicTab !== 'albums') A.artist = null; rerender(); });
   $$('[data-artist-clear]', main).forEach(b => b.onclick = () => { A.artist = null; rerender(); });
   $$('[data-artist]', main).forEach(b => b.onclick = () => { A.artist = b.dataset.artist; A.album = null; A.musicTab = 'albums'; rerender(true); });
   $$('[data-album]', main).forEach(b => b.onclick = e => { if (e.target.closest('[data-aplay]')) return; openAlbum(b.dataset.album); });
@@ -338,7 +343,8 @@ const shuffleArr = a => { const b = [...a]; for (let i = b.length - 1; i > 0; i-
 
 function setAudio(st) {
   if (!st) return;
-  Object.assign(A, { tracks: st.tracks, folders: st.folders, bookProgress: st.bookProgress || {}, audioRecent: st.audioRecent || {}, art: st.art || { albums: {}, artists: {}, books: {} }, loaded: true });
+  Object.assign(A, { tracks: st.tracks, folders: st.folders, bookProgress: st.bookProgress || {}, audioRecent: st.audioRecent || {}, art: st.art || { albums: {}, artists: {}, books: {} }, analysis: st.analysis || {}, ratings: st.ratings || {}, sets: st.sets || [], loaded: true });
+  window.resetFacts?.();
   cache = null;
   rerender();
 }
@@ -371,6 +377,7 @@ const AP = (() => {
   }
   function playList(list, start = 0, opts = {}) {
     if (!list.length) return;
+    if (window.MIX?.active) MIX.stop();
     if (Player.isOpen?.() && !Player.isMini?.()) Player.close();
     queue = list.slice(); ctx = { albumKey: opts.albumKey || null, shuffled: !!opts.shuffled };
     load(start);
@@ -378,6 +385,7 @@ const AP = (() => {
     api.audioPlayed(key); A.audioRecent[key] = Date.now();
   }
   function playBook(b, from = null) {
+    if (window.MIX?.active) MIX.stop();
     if (Player.isOpen?.() && !Player.isMini?.()) Player.close();
     const p = from || A.bookProgress[b.id];
     queue = b.files.slice();

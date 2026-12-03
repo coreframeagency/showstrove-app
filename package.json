@@ -1,14 +1,14 @@
 {
   "name": "showtrove",
   "productName": "Showtrove",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "description": "Your own treasure chest of movies and shows, offline-first",
   "main": "src/main/main.js",
   "author": "EPIC",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "test": "node test/run-tests.js",
+    "test": "node test/run-tests.js && node test/dsp.test.js",
     "dist": "electron-builder --win nsis --x64",
     "dist:linux-installer": "bash build/make-installer.sh",
     "dist:portable": "electron-builder --win dir --x64",

@@ -135,6 +135,9 @@ function audioState(store) {
     bookProgress: d.bookProgress || {},
     audioRecent: d.audioRecent || {},
     art: d.audioArt || { albums: {}, artists: {}, books: {} },
+    analysis: d.audioAnalysis || {},
+    ratings: d.ratings || {},
+    sets: d.djSets || [],
     scannedAt: d.audio?.scannedAt || 0
   };
 }

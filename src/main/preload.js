@@ -81,5 +81,12 @@ contextBridge.exposeInMainWorld('api', {
   onStt: on('stt'),
   setCompact: (on) => ipcRenderer.invoke('set-compact', on),
   onCompact: on('compact'),
+  analysisStatus: () => ipcRenderer.invoke('analysis-status'),
+  reanalyze: (f) => ipcRenderer.invoke('reanalyze', f),
+  rateTrack: (file, stars) => ipcRenderer.invoke('rate-track', { file, stars }),
+  saveSet: (set) => ipcRenderer.invoke('save-set', set),
+  deleteSet: (id) => ipcRenderer.invoke('delete-set', id),
+  saveTracklist: (o) => ipcRenderer.invoke('save-tracklist', o),
+  onAnalysis: on('analysis'),
   platform: process.platform
 });

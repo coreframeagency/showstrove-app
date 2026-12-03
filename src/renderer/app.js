@@ -583,7 +583,7 @@ function go(view) {
   if (view !== 'movies' && S.hiddenUnlocked) { S.hiddenUnlocked = false; S.lib.movies.hidden = false; } // leaving Movies locks Hidden again
   if (view === 'flagged') { S.lib.movies.flag = 'all'; S.lib.tv.flag = 'all'; view = S.items.some(i => i.type === 'movie' && i.flag) ? 'movies' : 'tv'; }
   if (view === 'new') { S.lib.movies.sort = 'added'; S.lib.movies.year = 'all'; view = 'movies'; }
-  if ((view === 'music' || view === 'books') && view === S.view && (A.album || A.book)) { A.album = null; A.book = null; render(); window.scrollTo(0, 0); return; }
+  if ((view === 'music' || view === 'books') && view === S.view && (A.album || A.book || DJ.playlist || DJ.set)) { A.album = null; A.book = null; DJ.playlist = null; DJ.set = null; render(); window.scrollTo(0, 0); return; }
   if (view === S.view && view !== 'search') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   const from = VIEWS.indexOf(S.view), to = VIEWS.indexOf(view);
   if (view !== 'search') { S.lastView = view; if (S.query) { S.query = ''; $('#searchInput').value = ''; } }
