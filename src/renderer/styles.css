@@ -1214,8 +1214,8 @@ html { scroll-behavior: auto; }
 
 /* song lists */
 .songs { display: grid; gap: 2px; }
-.song { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 64px; align-items: center; gap: 14px; padding: 8px 14px; border: 0; border-radius: 12px; background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
-.songs .song:has(.s-al) { grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) auto 64px; }
+.song { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto 104px; align-items: center; gap: 14px; padding: 8px 14px; border: 0; border-radius: 12px; background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.songs .song:has(.s-al) { grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) auto 104px; }
 .song:hover { background: oklch(1 0 0 / .05); }
 .song:nth-child(odd) { background: oklch(1 0 0 / .018); }
 .song:nth-child(odd):hover { background: oklch(1 0 0 / .06); }
@@ -1250,7 +1250,7 @@ html { scroll-behavior: auto; }
 .album-info .by { font-size: 18px; font-weight: 600; color: var(--text); }
 .album-info .by span { color: var(--text-3); font-weight: 500; }
 .album-actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-.album-songs .song { grid-template-columns: 34px minmax(0, 1fr) auto 64px; }
+.album-songs .song { grid-template-columns: 34px minmax(0, 1fr) auto 104px; }
 .book-prog { display: grid; gap: 6px; width: min(360px, 100%); margin-top: 4px; }
 .book-prog small { color: var(--text-3); font-size: 13px; }
 .bc-bar { display: block; height: 5px; border-radius: 9px; background: oklch(1 0 0 / .14); overflow: hidden; }
@@ -1391,6 +1391,7 @@ body.has-np main { padding-bottom: 120px; }
 .tr-ico .ic { width: 22px; height: 22px; }
 .tr-prog .pl-spinner { position: static; width: 20px; height: 20px; border-width: 2px; flex: none; }
 .tr-prog small { color: var(--text-3); font-size: 12.5px; }
+.tr-box .tr-prog { margin-bottom: 12px; }
 .tr-prog .bc-bar { margin: 4px 0 2px; }
 .tr-search { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 16px; border-radius: 14px; background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--line); }
 .tr-search .ic { width: 18px; height: 18px; color: var(--text-3); }
@@ -1539,6 +1540,23 @@ body.mixing .np-bar:not(.mix-bar) { display: none; }
 .heart.pop { animation: heartPop 420ms var(--ease-out); }
 @keyframes heartPop { 30% { transform: scale(1.45); } 60% { transform: scale(.9); } }
 .heart.np { margin: 0; width: 34px; height: 34px; }
+/* ⋯ on a song row: Play next / Add to queue */
+.s-more { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-right: 6px; border-radius: 50%; color: var(--text-3); cursor: pointer; opacity: 0; vertical-align: middle; transition: opacity 150ms, color 150ms; }
+.s-more .ic { width: 18px; height: 18px; }
+.song:hover .s-more, .song:focus-within .s-more, .s-more:focus-visible { opacity: 1; }
+.s-more:hover { color: var(--text); background: oklch(1 0 0 / .08); }
+.album-more { width: 44px; height: 44px; }
+/* transcript status on each audiobook part / chapter */
+.s-tr { display: inline-grid; place-items: center; min-width: 28px; height: 28px; margin-right: 8px; padding: 0 6px; border-radius: 14px; vertical-align: middle; font-size: 12px; color: var(--text-3); }
+.s-tr .ic { width: 16px; height: 16px; }
+.s-tr.make { cursor: pointer; opacity: 0; transition: opacity 150ms, color 150ms, background 150ms; }
+.song:hover .s-tr.make, .song:focus-within .s-tr.make, .s-tr.make:focus-visible { opacity: 1; }
+.s-tr.make:hover { color: var(--text); background: oklch(1 0 0 / .08); }
+.s-tr.done { color: oklch(0.78 0.14 150); }
+.s-tr.busy { cursor: pointer; background: oklch(1 0 0 / .08); color: var(--text-2); }
+.s-tr.busy:hover { background: oklch(1 0 0 / .14); color: var(--text); }
+.tr-results .hint-s .btn { margin-left: 8px; }
+.q-menu .pm-item .ic { width: 18px; height: 18px; color: var(--text-2); }
 .heart.big { width: 48px; height: 48px; margin: 0; background: oklch(1 0 0 / .1); }
 .heart.big .ic { width: 24px; height: 24px; }
 .npf-like { margin-bottom: -8px; }
@@ -1547,8 +1565,16 @@ body.mixing .np-bar:not(.mix-bar) { display: none; }
 .likes-art .ic { width: 38%; height: 38%; fill: currentColor; stroke: none; filter: drop-shadow(0 8px 20px oklch(0 0 0 / .35)); }
 
 /* ---------- Music / audiobook pop-out window ---------- */
-.ap-pop { position: fixed; inset: 0; z-index: 120; display: grid; grid-template-rows: auto 1fr auto auto; gap: 8px; padding: 14px 16px 12px; overflow: hidden; color: #fff; -webkit-app-region: drag; user-select: none; }
-.ap-pop:not(.reading) { grid-template-rows: auto auto auto; align-content: center; }
+.ap-pop { position: fixed; inset: 0; z-index: 120; display: grid; grid-template-rows: auto 1fr auto auto; gap: 8px; padding: 50px 16px 12px; overflow: hidden; color: #fff; -webkit-app-region: drag; user-select: none; }
+.ap-pop:not(.reading) { grid-template-rows: auto auto auto; align-content: safe center; }
+/* Back and Close: always on top, high contrast on any cover, never cut off */
+.ap-head { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 2; display: flex; align-items: center; gap: 8px; }
+.ap-grip { flex: 1; display: grid; place-items: center; height: 30px; }
+.ap-grip::before { content: ''; width: 36px; height: 4px; border-radius: 2px; background: oklch(1 0 0 / .28); }
+.ap-chip { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 30px; padding: 0 12px 0 8px; border-radius: 15px; background: oklch(0 0 0 / .5); color: #fff; font-size: 12.5px; font-weight: 600; box-shadow: inset 0 0 0 1px oklch(1 0 0 / .2); transition: background 150ms; -webkit-app-region: no-drag; }
+.ap-chip:hover, .ap-chip:focus-visible { background: oklch(0 0 0 / .72); }
+.ap-chip .ic { width: 16px; height: 16px; }
+.ap-chip.ap-x { width: 30px; padding: 0; }
 .ap-bg { position: absolute; inset: -30px; z-index: -1; background: #0e0f13; }
 .ap-bg img { width: 100%; height: 100%; object-fit: cover; filter: blur(40px) saturate(1.5) brightness(.45); transform: scale(1.2); }
 .ap-bg::after { content: ''; position: absolute; inset: 0; background: linear-gradient(oklch(0 0 0 / .15), oklch(0 0 0 / .55)); }
@@ -1558,8 +1584,6 @@ body.mixing .np-bar:not(.mix-bar) { display: none; }
 .ap-info { flex: 1; display: grid; min-width: 0; }
 .ap-info b { font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ap-info small { font-size: 12.5px; color: oklch(1 0 0 / .65); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ap-top .icon-btn { width: 30px; height: 30px; color: oklch(1 0 0 / .75); }
-.ap-top .icon-btn .ic { width: 16px; height: 16px; }
 .ap-read { display: grid; align-content: center; gap: 6px; min-height: 0; overflow: hidden; padding: 4px 2px; }
 .ap-now { margin: 0; font: 700 clamp(15px, 4.6vw, 22px)/1.35 var(--font-display); letter-spacing: -.01em; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .ap-next { margin: 0; font-size: clamp(12px, 3.4vw, 15px); line-height: 1.4; color: oklch(1 0 0 / .45); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -1571,5 +1595,15 @@ body.mixing .np-bar:not(.mix-bar) { display: none; }
 .ap-ctrls .np-pill { background: oklch(1 0 0 / .14); color: #fff; }
 .ap-ctrls .heart { margin: 0; }
 body.compact-audio { background: #0e0f13; }
+.ap-ctrls .icon-btn.on { color: oklch(0.88 0.13 80); }
+/* See-through pop-out (the window itself is frosted glass or slightly transparent, set by the app).
+   The tint and text shadow keep words readable over anything; pointing at it makes it solid. */
+html:has(body.compact-audio.glass), body.compact-audio.glass { background: transparent; }
+body.compact-audio.glass .ap-bg { background: oklch(0.13 0.01 260 / .5); transition: background 220ms; }
+body.compact-audio.glass .ap-bg img { opacity: .3; }
+body.compact-audio.glass .ap-bg::after { background: linear-gradient(oklch(0 0 0 / .05), oklch(0 0 0 / .3)); }
+body.compact-audio.glass .ap-pop.over .ap-bg { background: oklch(0.13 0.01 260 / .85); }
+body.compact-audio.glass .ap-pop { text-shadow: 0 1px 3px oklch(0 0 0 / .7); }
+body.compact-audio.glass .ap-info small, body.compact-audio.glass .ap-pop .np-seek { color: oklch(1 0 0 / .85); }
 body.compact-audio .np-full, body.compact-audio .saver { display: none !important; }
 .npf-pop { position: absolute; top: 22px; left: 72px; z-index: 2; }

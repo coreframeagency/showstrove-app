@@ -287,12 +287,24 @@ ipcMain.handle('stt-start', (_e, o) => {
     const t = resolveTarget(item, o.s, o.e);
     return stt().enqueue({ id: 'v:' + t.file, kind: 'video', files: [t.file], title: t.label, translate: !!o.translate, lang: o.lang || 'auto', startAt: o.startAt || 0, urgent: !!o.urgent });
   }
-  const files = (o.files || []).filter(f => store.data.audio?.files?.[f]);
+  // Audiobooks: every section (a part file, or a chapter of a single-file book) is its own job,
+  // so each one is ready as soon as it's done and you can do just the one you're listening to.
+  const known = f => !!store.data.audio?.files?.[f];
+  const secs = (o.sections || []).filter(x => x && known(x.file));
+  if (secs.length) {
+    let st;
+    for (const x of o.urgent ? [...secs].reverse() : secs) { // urgent ones jump the line, so keep their order
+      const range = Number.isFinite(+x.end) && +x.end > 0 ? [Math.max(0, +x.start || 0), +x.end] : null;
+      st = stt().enqueue({ id: `b:${o.id}#s${x.i | 0}`, kind: 'book', files: [x.file], range, title: x.title ? `${o.title || 'Audiobook'} · ${x.title}` : (o.title || 'Audiobook'), lang: o.lang || 'auto', urgent: !!o.urgent });
+    }
+    return st;
+  }
+  const files = (o.files || []).filter(known);
   if (!files.length) throw new Error('Book not found');
   return stt().enqueue({ id: 'b:' + o.id, kind: 'book', files, title: o.title || 'Audiobook', lang: o.lang || 'auto' });
 });
 ipcMain.handle('stt-transcript', (_e, files) => Object.fromEntries((files || []).map(f => [f, stt().transcript(f)?.segments || null])));
-ipcMain.handle('stt-has', (_e, files) => (files || []).map(f => { const t = stt().transcript(f); return t ? { complete: !!t.complete, n: t.segments.length } : null; }));
+ipcMain.handle('stt-has', (_e, files) => (files || []).map(f => { const t = stt().transcript(f); return t ? { complete: !!t.complete, n: t.segments.length, chunks: t.chunks || [], chunk: require('./transcribe').CHUNK } : null; }));
 ipcMain.handle('ai-sub', async (_e, file) => {
   const p = stt().aiSubFor(file) || (await subs.findLocalSubs(file)).find(s => s.ai)?.path;
   return p ? { url: `cv://sub/${enc(p)}?v=${Date.now()}`, label: 'English · made by AI' } : null;
@@ -477,6 +489,24 @@ ipcMain.handle('set-fullscreen', (_e, v) => { win.setFullScreen(!!v); });
 
 // Pop-out player: the window shrinks into a small video that floats over your other apps
 let compact = null; // where the window was before, to put it back
+// The music / audiobook pop-out is see-through so you can see what's behind it.
+// Windows 11: a frosted-glass (acrylic) background behind crisp text. Elsewhere: the whole window goes
+// slightly transparent and turns solid while the mouse is over it, so it's always easy to read.
+const POP_OPACITY = 0.86;
+function winBuild() { try { return +require('os').release().split('.')[2] || 0; } catch { return 0; } }
+function seeThrough(on) {
+  if (!win || win.isDestroyed()) return null;
+  try {
+    if (process.platform === 'win32' && typeof win.setBackgroundMaterial === 'function' && winBuild() >= 22621) {
+      win.setBackgroundColor(on ? '#00000000' : '#0b0b0f');
+      win.setBackgroundMaterial(on ? 'acrylic' : 'none');
+      return on ? 'material' : null;
+    }
+    if (process.platform !== 'linux') { win.setOpacity(on ? POP_OPACITY : 1); return on ? 'opacity' : null; }
+  } catch { /* not supported here: stays solid */ }
+  return null;
+}
+ipcMain.handle('pop-hover', (_e, over) => { if (compact?.glass === 'opacity' && !win.isDestroyed()) win.setOpacity(over ? 1 : POP_OPACITY); });
 function setCompact(on, kind = 'video') {
   if (!win || win.isDestroyed()) return false;
   if (on && !compact) {
@@ -488,21 +518,24 @@ function setCompact(on, kind = 'video') {
     const saved = audio ? store.data.popoutAudio : store.data.popout;
     const wa = screen.getDisplayMatching(saved || win.getBounds()).workArea;
     const w = Math.round(Math.min(saved?.width || (audio ? 400 : 480), wa.width * 0.6));
-    const h = audio ? Math.round(Math.min(saved?.height || 240, wa.height * 0.7)) : Math.round(w * 9 / 16);
+    const h = audio ? Math.round(Math.min(saved?.height || 270, wa.height * 0.7)) : Math.round(w * 9 / 16);
     const x = saved ? Math.min(Math.max(saved.x, wa.x), wa.x + wa.width - w) : wa.x + wa.width - w - 24;
     const y = saved ? Math.min(Math.max(saved.y, wa.y), wa.y + wa.height - h) : wa.y + wa.height - h - 24;
     win.setMinimumSize(audio ? 300 : 256, audio ? 160 : 144);
     win.setBounds({ x, y, width: w, height: h });
     win.setAspectRatio(audio ? 0 : 16 / 9);
-    win.setAlwaysOnTop(true, 'floating');
+    // audio: a level above other always-on-top windows, so it stays in front while you use other apps
+    win.setAlwaysOnTop(true, audio ? 'screen-saver' : 'floating');
     win.setVisibleOnAllWorkspaces?.(true);
     win.setMaximizable(false);
+    if (audio) { compact.glass = seeThrough(true); win.moveTop?.(); }
     if (process.platform === 'win32') { try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: '#00000000', height: 1 }); } catch { /* older Windows */ } }
     compact.kind = kind;
-    send('compact', { on: true, kind });
+    send('compact', { on: true, kind, glass: compact.glass || null });
   } else if (!on && compact) {
     try { store.data[compact.kind === 'audio' ? 'popoutAudio' : 'popout'] = win.getBounds(); store.save(); } catch { /* fine */ }
     const was = compact.kind;
+    if (compact.glass) seeThrough(false);
     win.setAlwaysOnTop(false);
     win.setVisibleOnAllWorkspaces?.(false);
     win.setAspectRatio(0);

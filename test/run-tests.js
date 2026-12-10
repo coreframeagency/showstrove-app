@@ -41,5 +41,13 @@ t('srt->vtt', () => {
   assert.ok(v.includes('<i>World</i>'));
 });
 
+// Audiobook sections: only the transcription steps that cover a chapter are run
+const { chunksFor, CHUNK } = require('../src/main/transcribe');
+t('chunksFor: chapter inside one step', () => assert.deepStrictEqual(chunksFor([30, 200], 3600), [0]));
+t('chunksFor: chapter across steps', () => assert.deepStrictEqual(chunksFor([CHUNK - 10, CHUNK * 2 + 5], 3600), [0, 1, 2]));
+t('chunksFor: ends exactly on a step edge', () => assert.deepStrictEqual(chunksFor([CHUNK, CHUNK * 2], 3600), [1]));
+t('chunksFor: last chapter runs past the file end', () => assert.deepStrictEqual(chunksFor([3500, 99999], 3600), [11]));
+t('chunksFor: unknown duration', () => assert.deepStrictEqual(chunksFor([0, CHUNK * 1.5], 0), [0, 1]));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
