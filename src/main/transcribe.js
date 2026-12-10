@@ -14,6 +14,15 @@ const MODELS = {
 };
 const CHUNK = 300; // seconds of audio per step: results show up as each step finishes
 
+// Which CHUNK-sized steps cover the [start, end) seconds of a file
+function chunksFor([start, end], dur = 0) {
+  const total = dur ? Math.max(1, Math.ceil(dur / CHUNK)) : Infinity;
+  const a = Math.max(0, Math.floor((start || 0) / CHUNK));
+  const b = Math.min(total - 1, Math.max(a, Math.ceil((end || 0) / CHUNK) - 1));
+  const out = []; for (let i = Math.min(a, total - 1); i <= b; i++) out.push(i);
+  return out;
+}
+
 function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetchImpl }) {
   const modelsDir = path.join(dataDir, 'models');
   const outDir = path.join(dataDir, 'transcripts');
@@ -58,7 +67,7 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
   }
 
   /* ---------- the queue ---------- */
-  const jobs = []; // { id, kind: 'video'|'book', files, translate, lang, startAt, status, done, total, error }
+  const jobs = []; // { id, kind: 'video'|'book', files, range?: [start, end] seconds, translate, lang, startAt, status, done, total, error }
   let running = null, proc = null, cancelled = new Set();
   const state = () => ({
     available: !!bin(), quality: quality(),
@@ -69,7 +78,11 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
 
   function enqueue(job) {
     const existing = jobs.find(j => j.id === job.id && (j.status === 'queued' || j.status === 'running'));
-    if (existing) { if (job.startAt != null) existing.startAt = job.startAt; return state(); }
+    if (existing) {
+      if (job.startAt != null) existing.startAt = job.startAt;
+      if (job.urgent && existing.status === 'queued') { jobs.splice(jobs.indexOf(existing), 1); jobs.unshift(existing); }
+      return state();
+    }
     for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].id === job.id) jobs.splice(i, 1);
     const j = { ...job, status: 'queued', pct: 0 };
     // what you're watching right now goes first
@@ -115,7 +128,8 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
       const dur = (await tx.probe(f).catch(() => null))?.duration || 0;
       const n = Math.max(1, Math.ceil(dur / CHUNK));
       let order = [...Array(n).keys()];
-      if (j.startAt && j.files.length === 1) { const s = Math.min(n - 1, Math.floor(j.startAt / CHUNK)); order = [...order.slice(s), ...order.slice(0, s)]; }
+      if (j.range) order = chunksFor(j.range, dur); // one section of a book: only the steps that cover it
+      else if (j.startAt && j.files.length === 1) { const s = Math.min(n - 1, Math.floor(j.startAt / CHUNK)); order = [...order.slice(s), ...order.slice(0, s)]; }
       for (const i of order) plan.push({ file: f, i, dur });
     }
     const results = new Map(); // file -> { segments: [], done: Set }
@@ -201,4 +215,4 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
   return { state, enqueue, cancel, downloadModel, transcript, aiSubFor, available: () => !!bin(), MODELS };
 }
 
-module.exports = { createTranscriber };
+module.exports = { createTranscriber, chunksFor, CHUNK };

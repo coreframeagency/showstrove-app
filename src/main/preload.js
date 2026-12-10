@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld('api', {
   onStt: on('stt'),
   setCompact: (on, kind) => ipcRenderer.invoke('set-compact', on, kind),
   onCompact: on('compact'),
+  popHover: (over) => ipcRenderer.invoke('pop-hover', !!over),
   analysisStatus: () => ipcRenderer.invoke('analysis-status'),
   reanalyze: (f) => ipcRenderer.invoke('reanalyze', f),
   rateTrack: (file, stars) => ipcRenderer.invoke('rate-track', { file, stars }),
